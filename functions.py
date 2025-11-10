@@ -1,0 +1,922 @@
+import base64
+import dash
+import io
+from dash import Dash, html, dash_table, dcc, callback, Output, Input, State
+from dash.exceptions import PreventUpdate
+import dash_mantine_components as dmc
+from dash_iconify import DashIconify
+from faicons import icon_svg
+import plotly.graph_objects as go
+import numpy as np
+import os
+import asyncio
+import subprocess
+import glob
+import pandas as pd
+import plotly.express as px
+import dash_bootstrap_components as dbc
+from itables.dash import ITable
+import math
+from scipy.stats import t
+from statsmodels.stats.multitest import fdrcorrection
+import re
+from itertools import combinations
+r_path = os.path.join(os.path.dirname(__file__), "EB_Test.R")
+
+def parse_contents(contents, filename):
+    content_type, content_string = contents.split(',')
+    try:
+        if 'report.unique_genes_matrix.tsv' in filename :
+            message = 'Unique Genes Matrix File Uploaded'
+        elif 'report.tsv' in filename:
+            message = 'Report File Uploaded'
+        elif 'report.parquet' in filename:
+            message = 'Report File Uploaded'
+        elif 'Annotation.csv' in filename or 'annotation.csv' in filename:
+            message = 'Annotation File Uploaded'
+        else:
+            message = 'Please check the files you uploaded'
+    except Exception as e:
+        print(e)
+        return html.Div([
+            'There was an error processing this file.'
+        ])
+
+    return html.Div([
+        html.H5(message)
+    ])
+
+# Check baits in the experiment
+def checkbox_ui(contents, filename):
+    if contents is None:
+        return html.Div("No file uploaded or no columns found.")
+    elif 'Annotation' in filename or 'annotation' in filename:
+        try:
+            content_type, content_string = contents.split(',')
+            decoded = base64.b64decode(content_string)
+            if filename.endswith('.xls') or filename.endswith('.xlsx'):
+                df = pd.read_excel(io.BytesIO(decoded))
+            elif filename.endswith('.csv'):
+                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
+            elif filename.endswith('.tsv') or filename.endswith('.txt'):
+                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t')
+            else:
+                return html.Div("Unsupported file type.")
+            df = df[df['Control'] == False]
+            baits = list(set([val.split('_')[0] for val in df.iloc[:,1].tolist()]))
+            baits.sort()
+
+            return dbc.Checklist(
+                id='baits',
+                options=[{'label': b, 'value': b} for b in baits],
+                value=[],
+                inline=False,
+                labelCheckedClassName='fw-bold',
+                inputCheckedClassName='me-2',
+                className='mt-2'
+            )
+        except Exception as e:
+            return html.Div(f"Error parsing file: {str(e)}")
+
+def checkbox_table(contents, filename):
+    if contents is None:
+        return html.Div("No file uploaded or no columns found.")
+    else:
+        try:
+            content_type, content_string = contents.split(',')
+            decoded = base64.b64decode(content_string)
+            if filename.endswith('.xls') or filename.endswith('.xlsx'):
+                df = pd.read_excel(io.BytesIO(decoded))
+            elif filename.endswith('.csv'):
+                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
+            elif filename.endswith('.parquet'):
+                df = pd.read_parquet(io.BytesIO(decoded), engine='pyarrow')
+            elif filename.endswith('.tsv') or filename.endswith('.txt'):
+                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t')
+            else:
+                return html.Div("Unsupported file type.")
+            return df
+        except Exception as e:
+            return html.Div(f"Error parsing file: {str(e)}")
+
+def handle_upload(contents, filenames):
+        if isinstance(contents, str):
+            contents = [contents]
+            filenames = [filenames]
+        upload_output = [parse_contents(c, n) for c, n in zip(contents, filenames)]
+        checkbox_output = [checkbox_ui(c, n) for c, n in zip(contents, filenames)]
+        return upload_output, checkbox_output
+
+def conditions_ui(contents, filename):
+    if contents is None:
+        return html.Div("No file uploaded or no columns found.")
+    elif 'Annotation' in filename or 'annotation' in filename:
+        try:
+            content_type, content_string = contents.split(',')
+            decoded = base64.b64decode(content_string)
+            if filename.endswith('.xls') or filename.endswith('.xlsx'):
+                df = pd.read_excel(io.BytesIO(decoded))
+            elif filename.endswith('.csv'):
+                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
+            elif filename.endswith('.tsv') or filename.endswith('.txt'):
+                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t')
+            else:
+                return html.Div("Unsupported file type.")
+            df_filtered = df.drop_duplicates(subset=['Condition'])
+            mapping = dict(zip(df_filtered["Runs"],df_filtered["Condition"]))
+            values = []
+            for key, value in mapping.items():
+                values.append(key.split('_R')[0])
+            return html.Div([
+                            dbc.InputGroup([
+                                dbc.Label("Conditions", html_for="conditions"),
+                                dmc.HoverCard(
+                                    children=[
+                                        dmc.HoverCardTarget(DashIconify(icon="mdi:question-mark-circle",width=30, height=22, rotate=0,color='#3385ff')),
+                                        dmc.HoverCardDropdown(dmc.Text(
+                                                "Normalization Method Explanation",
+                                                size="sm",
+                                            ))
+                                    ])
+                            ], className='mt-2'),
+                            dbc.RadioItems(
+                            id='condition_direction',
+                            options=[
+                                    {"label": f"{values[0]} vs. {values[1]}", "value": 1},
+                                    {"label":f"{values[1]} vs. {values[0]}", "value": 2},
+                                            ],
+                            value=1,
+                            inline=False,
+                            labelCheckedClassName='fw-bold',
+                            inputCheckedClassName='me-2',
+                            className='mt-2'
+                            )])
+        except Exception as e:
+            return html.Div(f"Error parsing file: {str(e)}")
+
+def handle_upload_cond(contents, filenames):
+        if isinstance(contents, str):
+            contents = [contents]
+            filenames = [filenames]
+        upload_output = [parse_contents(c, n) for c, n in zip(contents, filenames)]
+        checkbox_output = [checkbox_ui(c, n) for c, n in zip(contents, filenames)]
+        return upload_output, checkbox_output
+
+def conditions_making(baits_value):
+    if len(baits_value) != 2:
+        return html.Div("Please select exactly two baits for condition comparison.")
+    else:
+        return html.Div([
+                            dbc.InputGroup([
+                                dbc.Label("Conditions", html_for="conditions"),
+                                dmc.HoverCard(
+                                    children=[
+                                        dmc.HoverCardTarget(DashIconify(icon="mdi:question-mark-circle",width=30, height=22, rotate=0,color='#3385ff')),
+                                        dmc.HoverCardDropdown(dmc.Text(
+                                                "Normalization Method Explanation",
+                                                size="sm",
+                                            ))
+                                    ])
+                            ], className='mt-2'),
+                            dbc.RadioItems(
+                            id='condition_direction',
+                            options=[
+                                    {"label": f"{baits_value[0]} vs. {baits_value[1]}", "value": 1},
+                                    {"label":f"{baits_value[1]} vs. {baits_value[0]}", "value": 2},
+                                            ],
+                            value=1,
+                            inline=False,
+                            labelCheckedClassName='fw-bold',
+                            inputCheckedClassName='me-2',
+                            className='mt-2'
+                            )])
+
+def show_results_normal_IP(contents,filename,n_clicks, median_filter, allow_nas,psm_cutoff, normalization,baits):
+    if n_clicks is None:
+        raise PreventUpdate
+    tmp_save_path = os.path.join(os.path.dirname(__file__), "tmp/")
+    result_save_path = os.path.join(os.path.dirname(__file__), "Results/")
+    annotation_index = next(
+        (i for i, val in enumerate(filename) if '.tsv' not in val),
+        None 
+    )
+    baits_value = baits[0]['props']['value']
+    annotation_data = checkbox_table(contents[annotation_index], filename[annotation_index])
+    raw_data = checkbox_table(contents[filename.index('report.unique_genes_matrix.tsv')], filename[filename.index('report.unique_genes_matrix.tsv')])
+    if 'report.tsv' in filename:
+        report_data = checkbox_table(contents[filename.index('report.tsv')], filename[filename.index('report.tsv')])
+    else:
+        report_data = checkbox_table(contents[filename.index('report.parquet')], filename[filename.index('report.parquet')])
+    if raw_data is None or annotation_data is None or report_data is None or annotation_data.empty or raw_data.empty or report_data.empty or len(baits_value) == 0:
+        raise PreventUpdate
+    else:
+        column_dict = dict(zip(annotation_data.iloc[:,0], annotation_data.iloc[:,1]))
+        data = raw_data.rename(columns=column_dict)
+        GFP_columns = data.columns[data.columns.isin(annotation_data[annotation_data['Control']==True]['Runs'].tolist())].tolist()
+        filtered_baits = [item for item in data.columns if any(bait in item for bait in baits_value)]
+        selected_data = data.loc[:,['Genes'] + filtered_baits + GFP_columns]
+        if median_filter == 0:
+            dataframe = get_final_data(selected_data,GFP_columns,'OST',filter_on=False)
+        else:
+            dataframe = get_final_data(selected_data,GFP_columns,'OST',median_filter_threshold = 4 - allow_nas, median_filter_cutoff = median_filter/100,allow_nas=allow_nas,filter_on=True)
+        EB_data = dataframe.iloc[:,0:1]
+        for bait in baits_value:
+            df_split = dataframe[bait + '_vs_GFP_ratios'].apply(pd.Series)
+            df_split.columns = ['R1','R2','R3','R4']
+            df_EB_data = pd.concat([dataframe, df_split], axis=1)
+            df_EB_data.loc[:,['Genes','R1','R2','R3','R4']].to_csv(tmp_save_path + bait +"_EB_data.csv", index=False)
+            r_script_path = r_path
+            input_filename = tmp_save_path + bait +"_EB_data.csv"
+            subprocess.run(["Rscript", r_script_path, input_filename, tmp_save_path + bait +'_results.csv'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            EB_data = EB_data.merge(pd.read_csv(tmp_save_path + bait +'_results.csv').loc[:,['Genes','pvalue','FDR']].rename(columns={'pvalue': bait +'_p_value','FDR': bait + '_p_value_adjusted'}),on='Genes', how='outer').merge(df_EB_data.loc[:,['Genes',bait + '_vs_GFP_log2FC', bait +'_vs_GFP_min_log2FC']],on='Genes',how='outer')
+        mapping_dict = {str(key).split('\\')[-1].split('.')[0]: value
+        for key, value in column_dict.items()}
+        report_data['Run'] = report_data['Run'].replace(mapping_dict)
+        final = get_peptide_count(report_data,EB_data)
+        final.to_csv(result_save_path + 'Results.csv', index=False)
+        files = glob.glob(os.path.join(tmp_save_path, '*'))
+        for f in files:
+            if os.path.isfile(f):
+                os.remove(f)
+
+    table = dash_table.DataTable(
+        id='result_table',
+        columns=[{"name": i, "id": i} for i in final.columns],
+        data=final.to_dict('records'),
+        page_size=10,
+        style_table={'overflowX': 'auto'},
+        filter_action="native",
+        sort_action="native",
+        sort_mode="multi"
+    )
+    fig = processed_volcano(baits_value[0],psm_cutoff)
+    options = [[i,i] for i in baits_value]
+    return fig, table, dmc.RadioGroup(
+            children=dmc.Group([dmc.Radio(l, value=k) for k, l in options], my=10),
+            id="radiogroup-simple",
+            value="",
+            label="Select your Bait to show the results",
+            size="md",
+            mb=10,
+        ), 'DONE!'
+
+def show_results_cond_comp(contents,filename,n_clicks, median_filter, allow_nas,low_log2FC,low_adjpval,psm_cutoff,bait_name, normalization,baits,comparison_direction):
+    if n_clicks is None:
+        raise PreventUpdate
+    baits_value = baits[0]['props']['value']
+    comparison_index = comparison_direction['props']['children'][1]['props']['value']
+    tmp_save_path = os.path.join(os.path.dirname(__file__), "tmp/")
+    result_save_path = os.path.join(os.path.dirname(__file__), "Results/")
+    annotation_index = next(
+        (i for i, val in enumerate(filename) if '.tsv' not in val),
+        None 
+    )
+    annotation_data = checkbox_table(contents[annotation_index], filename[annotation_index])
+    raw_data = checkbox_table(contents[filename.index('report.unique_genes_matrix.tsv')], filename[filename.index('report.unique_genes_matrix.tsv')])
+    if 'report.tsv' in filename:
+        report_data = checkbox_table(contents[filename.index('report.tsv')], filename[filename.index('report.tsv')])
+    else:
+        report_data = checkbox_table(contents[filename.index('report.parquet')], filename[filename.index('report.parquet')])
+    if raw_data is None or annotation_data is None or report_data is None or annotation_data.empty or raw_data.empty or report_data.empty or len(baits_value) == 0:
+        raise PreventUpdate
+    else:
+        column_dict = dict(zip(annotation_data.iloc[:,0], annotation_data.iloc[:,1]))
+        data = raw_data.rename(columns=column_dict)
+        GFP_columns = data.columns[data.columns.isin(annotation_data[annotation_data['Control']==True]['Runs'].tolist())].tolist()
+        filtered_baits = [item for item in data.columns if any(bait in item for bait in baits_value)]
+        selected_data = data.loc[:,['Genes'] + filtered_baits + GFP_columns]
+        if median_filter == 0:
+            dataframe = get_final_data(selected_data,GFP_columns,'OST',filter_on=False)
+        else:
+            dataframe = get_final_data(selected_data,GFP_columns,'OST',median_filter_threshold = 4 - allow_nas, median_filter_cutoff = median_filter/100,allow_nas=allow_nas,filter_on=True)
+        EB_data = dataframe.iloc[:,0:1]
+        for bait in baits_value:
+            df_split = dataframe[bait + '_vs_GFP_ratios'].apply(pd.Series)
+            df_split.columns = ['R1','R2','R3','R4']
+            df_EB_data = pd.concat([dataframe, df_split], axis=1)
+            df_EB_data.loc[:,['Genes','R1','R2','R3','R4']].to_csv(tmp_save_path + bait +"_EB_data.csv", index=False)
+            r_script_path = r_path
+            input_filename = tmp_save_path + bait +"_EB_data.csv"
+            subprocess.run(["Rscript", r_script_path, input_filename, tmp_save_path + bait +'_results.csv'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            EB_data = EB_data.merge(pd.read_csv(tmp_save_path + bait +'_results.csv').loc[:,['Genes','pvalue','FDR']].rename(columns={'pvalue': bait +'_p_value','FDR': bait + '_p_value_adjusted'}),on='Genes', how='outer').merge(df_EB_data.loc[:,['Genes',bait + '_vs_GFP_log2FC', bait +'_vs_GFP_min_log2FC']],on='Genes',how='outer')
+        mapping_dict = {str(key).split('\\')[-1].split('.')[0]: value
+        for key, value in column_dict.items()}
+        report_data['Run'] = report_data['Run'].replace(mapping_dict)
+        final_baits = get_peptide_count(report_data,EB_data)
+        
+        bait1 = baits_value[0]
+        bait2 = baits_value[1]
+        
+        bait1_low_interactors = filter_peptide(final_baits[(final_baits[bait1 + '_p_value_adjusted'] < low_adjpval) & (final_baits[bait1 +'_vs_GFP_log2FC'] > low_log2FC)], [],
+                                ['GFP_count', f'{bait1}_count'], f'{bait1}_count', 0, 0,filter_all=True,white_list=[bait_name])['Genes'].tolist()
+        bait2_low_interactors = filter_peptide(final_baits[(final_baits[bait2 + '_p_value_adjusted'] < low_adjpval) & (final_baits[bait2 +'_vs_GFP_log2FC'] > low_log2FC)], [],
+                                ['GFP_count', f'{bait2}_count'], f'{bait2}_count', 0, 0,filter_all=True,white_list=[bait_name])['Genes'].tolist()
+        
+        if comparison_index == 1:
+            comparison = f'{bait1}_vs_{bait2}'
+            final = condition_comparison(data, bait1, bait2, bait_name,bait1_low_interactors,bait2_low_interactors,
+                                         report_data,tmp_save_path,r_path,fdr_correction=True,
+                        home_path= os.path.join(os.path.dirname(__file__), "Results/"))
+            final.dropna().to_csv(result_save_path + f'{bait1}_vs_{bait2}_results.csv', index=False)
+        else:
+            comparison = f'{bait2}_vs_{bait1}'
+            final = condition_comparison(data, bait2, bait1, bait_name,bait1_low_interactors,bait2_low_interactors,
+                                         report_data,tmp_save_path,r_path,fdr_correction=True,
+                        home_path= os.path.join(os.path.dirname(__file__), "Results/"))
+            final.dropna().to_csv(result_save_path + f'{bait2}_vs_{bait1}_results.csv', index=False)
+        files = glob.glob(os.path.join(tmp_save_path, '*'))
+        for f in files:
+            if os.path.isfile(f):
+                os.remove(f)
+
+    table = dash_table.DataTable(
+        id='result_table',
+        columns=[{"name": i, "id": i} for i in final.dropna().columns],
+        data=final.dropna().to_dict('records'),
+        page_size=10,
+        style_table={'overflowX': 'auto'},
+        filter_action="native",
+        sort_action="native",
+        sort_mode="multi"
+    )
+    fig = None
+    fig = processed_volcano_cond(bait_name,comparison,condition='Filtered Data')
+    options = [[i,i] for i in ['Filtered Data','Full Data']]
+    return fig, table, dmc.RadioGroup(
+            children=dmc.Group([dmc.Radio(l, value=k) for k, l in options], my=10),
+            id="radiogroup-simple",
+            value="Filtered Data",
+            label="Select your Bait to show the results",
+            size="md",
+            mb=10,
+        ), 'DONE!'
+
+#############################################################################################################################################################################################
+
+def find_KRT_RPL_RPS(strings):
+    pattern = r'^(RPL\d|KRT\d|RPS\d)|(?<=(RPL|KRT|RPS))\d[A-Z]$|(?<=(RPL|KRT|RPS))[A-Z]\d$'
+    return [s for s in strings if re.match(pattern, s)]
+
+def calculate_peptide_diff(row,bait,column_names,peptide_threshold,ratio_threshold, keep_list=[]):
+    df = row[column_names].to_dict()
+    max_value = max(df.values())
+    original = df.copy()
+    if row['Genes'] in keep_list:
+        return True
+    elif df[bait] == max_value:
+        if bait in original:
+            df.pop(bait)
+            key = max(df, key=df.get)
+            if original[bait]!=0 and original[bait] - df[key] >= peptide_threshold:
+                if (original[bait] - df[key]) / original[bait] >= ratio_threshold:
+                    return True
+                else:
+                    return False
+            else:
+                return False
+        else:
+            return False
+    else:
+        return False
+
+# Filter the data that the peptide count pass the threshold for 1) highest, 2) count differnce, 3) ratio
+# data: the dataframe you want to filter
+# column_names: all peptide counts column names
+# bait: the bait name in string type (e.g. : 'BIN1_Count')
+# peptide_threshold,ratio_threshold: cutoff for count differnce and ratio
+# Return a dataframe that removed the proteins
+def filter_peptide(data,filter_gene_list,column_names,bait,peptide_threshold,ratio_threshold,filter_all = False, lower_bound =[0.01,2], white_list=[]):
+    df = data.copy()
+    df['Keep'] = True
+    filtered_genes_data = df[df['Genes'].isin(filter_gene_list + find_KRT_RPL_RPS(df['Genes'].tolist()))]
+    bait_name = bait.split('_')[0]
+    if filter_all == False:
+        low_confidence = df[(df[bait_name + '_p_value_adjusted'] > lower_bound[0]) | (df[bait_name + '_vs_GFP_log2FC'] < lower_bound[1])]
+        filter_data = pd.concat([filtered_genes_data,low_confidence])
+        filter_data = filter_data.drop_duplicates(subset=['Genes'])
+    else:
+        filter_data = df.copy()
+    if not filter_data.empty:
+        filter_data['Keep'] = filter_data.apply(lambda row: calculate_peptide_diff(row,bait,column_names,peptide_threshold,ratio_threshold,keep_list=white_list),axis=1)
+        df = df[~df['Genes'].isin(filter_gene_list + find_KRT_RPL_RPS(df['Genes'].tolist()) + filter_data['Genes'].tolist())]
+        if not filter_data.empty:
+            filter_data = filter_data[filter_data['Keep'] == True].reset_index().drop(columns='index')
+            return pd.concat([df,filter_data])
+        else:
+            return df
+def median_filter(row,column_names,df,bait,threshold = 3,cutoff = 0.5):
+    values = []
+    if cutoff == 0 or row['Genes'] == bait:
+        return row
+    else:
+        for column in column_names:
+            intensity_list = sorted(df[column].dropna().tolist(),reverse=True)
+            cutoff_index = int(len(intensity_list)*cutoff)
+            cutoff_value = intensity_list[cutoff_index]
+            if row[column] < cutoff_value:
+                value = np.nan
+            else:
+                value = row[column]
+            values.append(value)
+        if np.sum(~np.isnan(values)) < threshold:
+            row[column_names] = values 
+    return row
+
+# Get the bait name from a list
+def get_bait(elements):
+    baits = set()
+    for element in elements:
+        baits.add(element.split('_')[0])
+    return list(baits)
+
+def calculate_t_gfp(row,bait_name,control_name,colnames,data,min_dict,scaling_factors,method = 'DFH',allow_nas=1):
+    df = data.copy()
+    values = {}
+    ratios = []
+    p_value = None
+    MED_log2FC = None
+    MIN_log2FC = None
+    t_score = None
+    bait_colnames = list(filter(lambda x: str(bait_name)+'_R' in x, colnames))
+    control_colnames = list(filter(lambda x: str(control_name)+'_R' in x, colnames))
+    control_min = min_dict
+    bait_Nas = str(bait_name)+'_Nas'
+    control_Nas = str(control_name)+'_Nas'
+    bait = {key.split('_')[1]: value for key, value in df.loc[row.name,bait_colnames].to_dict().items() if not math.isnan(value)}
+    control = {key.split('_')[1]: value for key, value in df.loc[row.name,control_colnames].to_dict().items() if not math.isnan(value)}
+    if row[bait_Nas]<=allow_nas:
+        if row[control_Nas]<=allow_nas:
+            values = {f"{bait_name}_{key}:{control_name}_{key}": (bait[key], control[key]) for key in bait if key in control}
+            for item in values.items():
+                ratios.append(np.log2((item[1][0]/item[1][1])/scaling_factors[item[0]]))
+            if len(ratios) <= 2:
+                for bait_item in {key: value for key, value in bait.items() if key not in control}.items():
+                    for control_item in {key: value for key, value in control.items() if key not in bait}.items():
+                        ratios.append(np.log2((bait_item[1]/control_item[1])/scaling_factors[f"{bait_name}_{bait_item[0]}:{control_name}_{control_item[0]}"]))
+        elif row[control_Nas] != 4 and row[control_Nas] > allow_nas:
+            values = {f"{bait_name}_{key}:{control_name}_{key}": (bait[key], control[key]) for key in bait if key in control}
+            for item in values.items():
+                ratios.append(np.log2((item[1][0]/item[1][1])/scaling_factors[item[0]]))
+            for bait_item in {key: value for key, value in bait.items() if key not in control}.items():
+                tem_ratios =[]
+                for control_item in {key: value for key, value in control.items() if key in bait}.items():
+                    tem_ratios.append(np.log2((bait_item[1]/control_item[1])/scaling_factors[f"{bait_name}_{bait_item[0]}:{control_name}_{control_item[0]}"]))
+                if len(tem_ratios) > 0:
+                    ratios.append(np.mean(tem_ratios))
+                else:
+                    tem_ratios =[]
+                    for bait_item in {key: value for key, value in bait.items() if key not in control}.items():
+                        for control_item in {key: value for key, value in control.items() if key not in bait}.items():
+                            tem_ratios.append(np.log2((bait_item[1]/control_item[1])/scaling_factors[f"{bait_name}_{bait_item[0]}:{control_name}_{control_item[0]}"]))
+                    ratios = tem_ratios
+        elif row[control_Nas] == 4:
+            control_imp = control_min
+            values = {f"{bait_name}_{key}:{control_name}_{key}": (bait[key], control_imp[key]) for key in bait if key in control_imp}
+            for item in values.items():
+                ratios.append(np.log2((item[1][0]/item[1][1])/scaling_factors[item[0]]))
+    else:
+        pass
+    if len(ratios) > 0:
+        t_score = np.divide(np.nanmean(ratios) * np.sqrt(4-row[bait_Nas]), np.nanstd(ratios, dtype='float64', ddof=1))
+        if method == 'DFH':
+            df = 7 - row[bait_Nas] if row[control_Nas] == 4 else 7 - row[bait_Nas] - row[control_Nas]
+            if df > 0:
+                    p_value = t.sf(abs(t_score), df)
+            else:
+                pass
+        else:
+            df = 3 if len(ratios) == 4 else 2
+            if t_score is not None and df is not None:
+                if df > 0:
+                    p_value = t.sf(abs(t_score), df)
+                else:
+                    pass
+        MED_log2FC = np.nanmedian(ratios) if len(ratios) > 0 else None
+        MIN_log2FC = np.nanmin(ratios) if len(ratios) > 0 else None
+    else:
+        t_score, p_value, MED_log2FC, MIN_log2FC = None, None, None, None
+    return t_score, p_value, MED_log2FC, MIN_log2FC, ratios
+
+def calculate_t_dynamic(row,bait_name,control_name,colnames,data,scaling_factors,allow_nas=1):
+    df = data.copy()
+    ratios = []
+    values = {}
+    p_value = None
+    MED_log2FC = None
+    MIN_log2FC = None
+    t_score = None
+    bait_colnames = list(filter(lambda x: str(bait_name)+'_R' in x, colnames))
+    control_colnames = list(filter(lambda x: str(control_name)+'_R' in x, colnames))
+    bait_min = df.loc[:,bait_colnames].min().to_dict()
+    bait_min = {key.split('_')[1]: value for key, value in bait_min.items()}
+    control_min = df.loc[:,control_colnames].min().to_dict()
+    control_min = {key.split('_')[1]: value for key, value in control_min.items()}
+    bait_Nas = str(bait_name)+'_Nas'
+    control_Nas = str(control_name)+'_Nas'
+    bait = {key.split('_')[1]: value for key, value in df.loc[row.name,bait_colnames].to_dict().items() if not math.isnan(value)}
+    control = {key.split('_')[1]: value for key, value in df.loc[row.name,control_colnames].to_dict().items() if not math.isnan(value)}
+    if row[bait_Nas]<=allow_nas:
+        values = {f"{bait_name}_{key}:{control_name}_{key}": (bait[key], control[key]) for key in bait if key in control}
+        if row[control_Nas]<=allow_nas:
+            for item in values.items():
+                ratios.append(np.log2((item[1][0]/item[1][1])/scaling_factors[item[0]]))
+            if len(ratios) <= 2:
+                for bait_item in {key: value for key, value in bait.items() if key not in control}.items():
+                    for control_item in {key: value for key, value in control.items() if key not in bait}.items():
+                        ratios.append(np.log2((bait_item[1]/control_item[1])/scaling_factors[f"{bait_name}_{bait_item[0]}:{control_name}_{control_item[0]}"]))
+        else:
+            control_imp = control_min
+            values = {f"{bait_name}_{key}:{control_name}_{key}": (bait[key], control_imp[key]) for key in bait if key in control_imp}
+            for item in values.items():
+                ratios.append(np.log2((item[1][0]/item[1][1])/scaling_factors[item[0]]))
+    elif row[control_Nas]<=allow_nas:
+            bait_imp = bait_min
+            values = {f"{bait_name}_{key}:{control_name}_{key}": (bait_imp[key], control[key]) for key in control if key in bait_imp}
+            for item in values.items():
+                ratios.append(np.log2((item[1][0]/item[1][1])/scaling_factors[item[0]]))
+    else:
+        pass
+    if len(ratios) > 0:
+        t_score = np.divide(np.nanmean(ratios) * np.sqrt(4-row[bait_Nas]), np.nanstd(ratios, dtype='float64', ddof=1))
+        df = 4 if len(ratios) == 3 else 6 if len(ratios) == 4 else None
+        if t_score is not None and df is not None:
+            p_value = t.sf(abs(t_score), df)
+        MED_log2FC = np.median(ratios) if len(ratios) > 0 else None
+        MIN_log2FC = np.min(ratios) if len(ratios) > 0 else None
+    else:
+        t_score, p_value, MED_log2FC, MIN_log2FC = None, None, None, None
+    return t_score, p_value, MED_log2FC, MIN_log2FC, ratios
+
+
+def find_scaling_factor(df,bait_name, control_name):
+    data = df.copy()
+    cond1_columns = [col for col in data.columns if bait_name in col]
+    cond2_columns = [col for col in data.columns if control_name in col]
+    for cond1 in cond1_columns:
+        for cond2 in cond2_columns:
+            ratio_column_name = f"{cond1}:{cond2}"
+            data[ratio_column_name] = data[cond1] / data[cond2]
+    scaling_factors = data.loc[:,data.columns[data.columns.str.contains(':')].tolist()].median().to_dict()
+    return scaling_factors
+def get_final_data(data,control_name_list,stats_method,median_filter_threshold = 3,median_filter_cutoff = 0.5,allow_nas = 1,filter_on=False):
+    df = data.copy()
+    control_name = control_name_list[0].split('_')[0]
+    baits = get_bait(df.columns[~df.columns.isin(['Genes','Protein'] + control_name_list)].to_list())
+    baits_Nas = [elem + '_Nas' for elem in baits]
+    baits_vs_GFP_t_score = [elem + '_vs_' + control_name +'_t_score' for elem in baits]
+    baits_p_value = [elem + '_p_value' for elem in baits]
+    baits_vs_GFP_log2FC = [elem + '_vs_'+ control_name +'_log2FC' for elem in baits]
+    baits_vs_GFP_min_log2FC = [elem + '_vs_'+ control_name +'_min_log2FC' for elem in baits]
+    baits_vs_GFP_ratios = [elem + '_vs_'+ control_name +'_ratios' for elem in baits]
+    df[control_name + '_Nas'] = df[df.columns[df.columns.str.contains(control_name)].tolist()].isna().sum(axis=1)
+    for i in range(len(baits)):
+        scaling_factors = find_scaling_factor(data,baits[i],control_name)
+        column_names = df.columns[df.columns.str.contains(baits[i])].tolist()
+        min_dict = df.loc[:,df.columns[df.columns.str.contains(control_name)].to_list()].min().to_dict()
+        min_dict = {key.split('_')[1]: value for key, value in min_dict.items()}
+        if filter_on == True:
+            df = df.apply(lambda row: median_filter(row,column_names,df,baits[i],threshold=median_filter_threshold,cutoff=median_filter_cutoff), axis=1)
+        else:
+            pass
+        df[baits_Nas[i]] = df[df.columns[df.columns.str.contains(baits[i])].tolist()].isna().sum(axis=1)
+        df[[baits_vs_GFP_t_score[i],baits_p_value[i],
+            baits_vs_GFP_log2FC[i],baits_vs_GFP_min_log2FC[i],
+            baits_vs_GFP_ratios[i]]] = df.apply(lambda row: calculate_t_gfp(row,baits[i],control_name,df.columns[df.columns.str.contains(str(baits[i])+'|' + control_name)].tolist(),
+                                                                                        df,min_dict,scaling_factors=scaling_factors, method =stats_method, allow_nas = allow_nas), 
+                                                                                        axis=1,result_type='expand')
+    return df
+
+def get_bait_row(row):
+    return row['Run'].split('_')[0]
+
+def get_peptide_count(df,data):
+    df['Bait'] = df.apply(lambda row: get_bait_row(row), axis= 1)
+    row_count = df.groupby(['Genes','Bait']).size().reset_index(name='count')
+    baits = list(set(df['Bait']))
+    for i in range(len(baits)):
+        data = data.merge(row_count[row_count['Bait'] == baits[i]].iloc[:,[0,2]].rename(columns={'count': str(baits[i]) + '_count'}), on='Genes', how = 'left')
+        data[baits[i] + '_count'] = data[baits[i] + '_count'].fillna(0)
+        data[baits[i] + '_count'] = data[baits[i] + '_count'].astype(int)
+    result = data.merge(df.loc[:,['Protein.Group','Genes']].drop_duplicates(['Genes']), how='left',on='Genes')
+    return result
+
+def processed_volcano(bait,psm_cutoff):
+    font_size = 15
+    fig = go.Figure()
+    result_save_path = os.path.join(os.path.dirname(__file__), "Results/")
+    data = pd.read_csv(result_save_path + 'Results.csv')
+    if data.empty:
+        pass
+    elif bait +'_p_value' not in data.columns:
+        pass
+    else:
+        data = data[data.columns[data.columns.str.contains(str(bait) + '|Genes|Protein|_count')]]
+        data = data[(data[str(bait) + '_count'] >= psm_cutoff) | (data['Genes'] == bait)]
+        log2_columns = str(data.columns[(~data.columns.str.contains('_min_log2FC')) & 
+                                    (data.columns.str.contains('_log2FC'))][0])
+        min_log2_columns = str(data.columns[data.columns.str.contains('_min_log2FC')][0])
+        adjpval_columns = str(data.columns[data.columns.str.contains('adjusted')][0])
+        rawpval_columns = str(data.columns[(~data.columns.str.contains('adjusted')) & 
+                                    (data.columns.str.contains('p_value'))][0])
+        protein_columns = str(data.columns[data.columns.str.contains('Genes')][0])
+        data['MED_log2FC'] = round(data[log2_columns],4).astype(str)
+        data['MIN_log2FC'] = round(data[min_log2_columns],4).astype(str)
+        data['RAW_pval'] = round(data[rawpval_columns],4).astype(str)
+        data['Adjpval'] = round(data[adjpval_columns],4).astype(str)
+        data = data.fillna(1)
+        pepcounts = data.columns[data.columns.str.contains('PepCount|count|PSM')]
+        data['PSMs_str'] = data[pepcounts].apply(
+            lambda row: '<br>'.join([f"{col}: {val}" for col, val in row.items() if pd.notnull(val)]),
+            axis=1)
+        downregulated_df = data[(data[adjpval_columns] < 0.05) & (data[log2_columns] <= -1) & (data[log2_columns] < 0)]
+        upregulated_df = data[(data[adjpval_columns] < 0.05) & (data[log2_columns] >= 1) & (data[log2_columns] > 0)] 
+        non_df = data[~data[protein_columns].isin(downregulated_df[protein_columns].tolist() + upregulated_df[protein_columns].tolist())]
+        fig.add_trace(go.Scatter(
+        x=downregulated_df[log2_columns],
+        y=-1 * np.log10(downregulated_df[adjpval_columns]),
+        mode='markers',
+        marker=dict(color='blue'),
+        text= 
+        'Protein: ' + downregulated_df[protein_columns] + '<br>' +
+        'MED log2FC: ' + downregulated_df['MED_log2FC'] + '<br>' +
+        'MIN log2FC: ' + downregulated_df['MIN_log2FC'] + '<br>' +
+        'RAW pval:' + downregulated_df['RAW_pval'] + '<br>' +
+        'Adjpval:' + downregulated_df['Adjpval'] + '<br>' +
+        downregulated_df['PSMs_str'],
+        name='Down-regulated'
+        ))
+        fig.add_trace(go.Scatter(
+        x=non_df[log2_columns],
+        y=-1 * np.log10(non_df[adjpval_columns]),
+        mode='markers',
+        marker=dict(color='grey'),
+        text= 
+        'Protein: ' + non_df[protein_columns]+ '<br>' +
+        'MED log2FC: ' + non_df['MED_log2FC'] + '<br>' +
+        'MIN log2FC: ' + non_df['MIN_log2FC'] + '<br>' +
+        'RAW pval:' + non_df['RAW_pval'] + '<br>' +
+        'Adjpval:' + non_df['Adjpval'] + '<br>' +
+        non_df['PSMs_str'],
+        name='Non-significant'
+        ))
+        fig.add_trace(go.Scatter(
+        x=upregulated_df[log2_columns],
+        y=-1 * np.log10(upregulated_df[adjpval_columns]),
+        mode='markers',
+        marker=dict(color='red'),
+        text= 
+        'Protein: ' + upregulated_df[protein_columns]+ '<br>' +
+        'MED log2FC: ' + upregulated_df['MED_log2FC'] + '<br>' +
+        'MIN log2FC: ' + upregulated_df['MIN_log2FC'] + '<br>' +
+        'RAW pval:' + upregulated_df['RAW_pval'] + '<br>' +
+        'Adjpval:' + upregulated_df['Adjpval'] + '<br>' +
+        upregulated_df['PSMs_str'],
+        name='Up-regulated'
+        ))
+        x_lim = max(abs(data[log2_columns]))
+        fig.add_vline(x=1, line_width=3, line_dash="dash", line_color="green")
+        fig.add_vline(x=-1, line_width=3, line_dash="dash", line_color="green")
+        fig.add_hline(y=1, line_width=1.5, line_dash="dash", line_color="green")
+        fig.add_hline(y=2, line_width=1.5, line_dash="dash", line_color="green")
+        fig.update_layout(
+                        xaxis=dict(range=[-x_lim - 0.5, x_lim + 0.5], title="Log2FC", title_font=dict(size=font_size),tickfont=dict(size=font_size)),
+                        yaxis=dict(title="-log10(P-value)", title_font=dict(size=font_size),tickfont=dict(size=font_size)),
+                        showlegend=False)
+        if str(bait) not in data[protein_columns].tolist():
+            pass
+        else:
+            fig.add_annotation(
+                x=data[data[protein_columns] == str(bait)][log2_columns].iloc[0],
+                y=-1 * np.log10(data[data[protein_columns] == str(bait)][adjpval_columns].iloc[0]) + 0.3,
+                text=data[data[protein_columns] == str(bait)][protein_columns].iloc[0],
+                showarrow=False,
+                font=dict(color='green',size = font_size)
+            )
+        fig.write_html(result_save_path + f'{bait}.html')
+        return fig
+
+def processed_volcano_cond(bait,comparison,condition):
+    font_size = 15
+    fig = go.Figure()
+    result_save_path = os.path.join(os.path.dirname(__file__), "Results/")
+    if condition == 'Full Data':
+        data = pd.read_csv(result_save_path + f'{comparison}_results.csv')
+    else:
+        data = pd.read_csv(result_save_path + f'{comparison}_filtered_results.csv')
+    if data.empty:
+        pass
+    else:
+        log2_columns = str(data.columns[(~data.columns.str.contains('_MIN_log2FC')) & 
+                                    (data.columns.str.contains('_log2FC'))][0])
+        MIN_log2_columns = str(data.columns[data.columns.str.contains('_MIN_log2FC')][0])
+        adjpval_columns = str(data.columns[data.columns.str.contains('adjusted')][0])
+        rawpval_columns = str(data.columns[(~data.columns.str.contains('adjusted')) & 
+                                    (data.columns.str.contains('p_value'))][0])
+        protein_columns = str(data.columns[data.columns.str.contains('Genes')][0])
+        data['MED_log2FC'] = round(data[log2_columns],4).astype(str)
+        data['MIN_log2FC'] = round(data[MIN_log2_columns],4).astype(str)
+        data['RAW_pval'] = round(data[rawpval_columns],4).astype(str)
+        data['Adjpval'] = round(data[adjpval_columns],4).astype(str)
+        data = data.fillna(1)
+        pepcounts = data.columns[data.columns.str.contains('PepCount|count|PSM')]
+        data['PSMs_str'] = data[pepcounts].apply(
+            lambda row: '<br>'.join([f"{col}: {val}" for col, val in row.items() if pd.notnull(val)]),
+            axis=1)
+        downregulated_df = data[(data[adjpval_columns] < 0.05) & (data[log2_columns] <= -1) & (data[log2_columns] < 0)]
+        upregulated_df = data[(data[adjpval_columns] < 0.05) & (data[log2_columns] >= 1) & (data[log2_columns] > 0)] 
+        non_df = data[~data[protein_columns].isin(downregulated_df[protein_columns].tolist() + upregulated_df[protein_columns].tolist())]
+        fig.add_trace(go.Scatter(
+        x=downregulated_df[log2_columns],
+        y=-1 * np.log10(downregulated_df[adjpval_columns]),
+        mode='markers',
+        marker=dict(color='blue'),
+        text= 
+        'Protein: ' + downregulated_df[protein_columns] + '<br>' +
+        'MED log2FC: ' + downregulated_df['MED_log2FC'] + '<br>' +
+        'MIN log2FC: ' + downregulated_df['MIN_log2FC'] + '<br>' +
+        'RAW pval:' + downregulated_df['RAW_pval'] + '<br>' +
+        'Adjpval:' + downregulated_df['Adjpval'] + '<br>' +
+        downregulated_df['PSMs_str'],
+        name='Down-regulated'
+        ))
+        fig.add_trace(go.Scatter(
+        x=non_df[log2_columns],
+        y=-1 * np.log10(non_df[adjpval_columns]),
+        mode='markers',
+        marker=dict(color='grey'),
+        text= 
+        'Protein: ' + non_df[protein_columns]+ '<br>' +
+        'MED log2FC: ' + non_df['MED_log2FC'] + '<br>' +
+        'MIN log2FC: ' + non_df['MIN_log2FC'] + '<br>' +
+        'RAW pval:' + non_df['RAW_pval'] + '<br>' +
+        'Adjpval:' + non_df['Adjpval'] + '<br>' +
+        non_df['PSMs_str'],
+        name='Non-significant'
+        ))
+        fig.add_trace(go.Scatter(
+        x=upregulated_df[log2_columns],
+        y=-1 * np.log10(upregulated_df[adjpval_columns]),
+        mode='markers',
+        marker=dict(color='red'),
+        text= 
+        'Protein: ' + upregulated_df[protein_columns]+ '<br>' +
+        'MED log2FC: ' + upregulated_df['MED_log2FC'] + '<br>' +
+        'MIN log2FC: ' + upregulated_df['MIN_log2FC'] + '<br>' +
+        'RAW pval:' + upregulated_df['RAW_pval'] + '<br>' +
+        'Adjpval:' + upregulated_df['Adjpval'] + '<br>' +
+        upregulated_df['PSMs_str'],
+        name='Up-regulated'
+        ))
+        x_lim = max(abs(data[log2_columns]))
+        fig.add_vline(x=1, line_width=3, line_dash="dash", line_color="green")
+        fig.add_vline(x=-1, line_width=3, line_dash="dash", line_color="green")
+        fig.add_hline(y=1, line_width=1.5, line_dash="dash", line_color="green")
+        fig.add_hline(y=2, line_width=1.5, line_dash="dash", line_color="green")
+        fig.update_layout(
+                        xaxis=dict(range=[-x_lim - 0.5, x_lim + 0.5], title="Log2FC", title_font=dict(size=font_size),tickfont=dict(size=font_size)),
+                        yaxis=dict(title="-log10(P-value)", title_font=dict(size=font_size),tickfont=dict(size=font_size)),
+                        showlegend=False)
+        if str(bait) not in data[protein_columns].tolist():
+            pass
+        else:
+            fig.add_annotation(
+                x=data[data[protein_columns] == str(bait)][log2_columns].iloc[0],
+                y=-1 * np.log10(data[data[protein_columns] == str(bait)][adjpval_columns].iloc[0]) + 0.3,
+                text=data[data[protein_columns] == str(bait)][protein_columns].iloc[0],
+                showarrow=False,
+                font=dict(color='green',size = font_size)
+            )
+        if condition == 'Full Data':
+            fig.write_html(result_save_path + f'{comparison}_full.html')
+        else:
+            fig.write_html(result_save_path + f'{comparison}_filtered.html')
+        return fig
+
+def volcano(file_name, data, UniProt_ID,p_value_col_name,adj_p_value_col_name, log2fc_med_col_name, log2fc_col_name, log2FC_threshold = 1, adjpval_threshold=0.05, font_size=15, show_title=False):
+    fig = go.Figure()
+    df = data.copy()
+    df['adj_pval_str'] = round(df[adj_p_value_col_name],4).astype(str)
+    df['med_log2FC_str'] = round(df[log2fc_med_col_name],4).astype(str)
+    df['log2FC_str'] = round(df[log2fc_col_name],4).astype(str)
+    df['pval_str'] = round(df[p_value_col_name],4).astype(str)
+    pepcounts = df.columns[df.columns.str.contains('PepCount|count')]
+    x_lim = max(abs(df[log2fc_med_col_name]))
+    filtered = df[df['Genes'].isin(UniProt_ID)]
+    df['PSMs_str'] = df[pepcounts].apply(
+        lambda row: '<br>'.join([f"{col}: {val}" for col, val in row.items() if pd.notnull(val)]),
+        axis=1)
+    fig.add_trace(go.Scatter(
+    x=df[(df[adj_p_value_col_name] <= adjpval_threshold) & (df[log2fc_med_col_name] <= -log2FC_threshold)][log2fc_med_col_name],
+    y=-1 * np.log10(df[(df[adj_p_value_col_name] <= adjpval_threshold) & (df[log2fc_med_col_name] <= -log2FC_threshold)][adj_p_value_col_name]),
+    mode='markers',
+    marker=dict(color='blue'),
+    text= 'Protein: ' + df[(df[adj_p_value_col_name] <= adjpval_threshold) & (df[log2fc_med_col_name] <= -log2FC_threshold)]['Genes'] + '<br>' +
+    'MinLog2FC: ' + df[(df[adj_p_value_col_name] <= adjpval_threshold) & (df[log2fc_med_col_name] <= -log2FC_threshold)]['log2FC_str'] + '<br>' +
+    'MedLog2FC: ' + df[(df[adj_p_value_col_name] <= adjpval_threshold) & (df[log2fc_med_col_name] <= -log2FC_threshold)]['med_log2FC_str'] + '<br>' +
+    'p-value: ' + df[(df[adj_p_value_col_name] <= adjpval_threshold) & (df[log2fc_med_col_name] <= -log2FC_threshold)]['pval_str'] + '<br>' +
+    'adj_p-value: ' + df[(df[adj_p_value_col_name] <= adjpval_threshold) & (df[log2fc_med_col_name] <= -log2FC_threshold)]['adj_pval_str'] + '<br>' +
+    df[(df[adj_p_value_col_name] <= adjpval_threshold) & (df[log2fc_med_col_name] <= -log2FC_threshold)]['PSMs_str'],
+    name='Down-regulated', 
+    ))
+
+    fig.add_trace(go.Scatter(
+        x=df[(df[adj_p_value_col_name] > adjpval_threshold) | (abs(df[log2fc_med_col_name]) < log2FC_threshold)][log2fc_med_col_name],
+        y=-1 * np.log10(df[(df[adj_p_value_col_name] > adjpval_threshold) | (abs(df[log2fc_med_col_name]) < log2FC_threshold)][adj_p_value_col_name]),
+        mode='markers',
+        marker=dict(color='grey'),
+        text=        'Protein: ' + df[(df[adj_p_value_col_name] > adjpval_threshold) | (abs(df[log2fc_med_col_name]) < log2FC_threshold)]['Genes'] + '<br>' +
+        'MinLog2FC: ' + df[(df[adj_p_value_col_name] > adjpval_threshold) | (abs(df[log2fc_med_col_name]) < log2FC_threshold)]['log2FC_str'] + '<br>' +
+        'MedLog2FC: ' + df[(df[adj_p_value_col_name] > adjpval_threshold) | (abs(df[log2fc_med_col_name]) < log2FC_threshold)]['med_log2FC_str'] + '<br>' +
+        'p-value: ' + df[(df[adj_p_value_col_name] > adjpval_threshold) | (abs(df[log2fc_med_col_name]) < log2FC_threshold)]['pval_str'] + '<br>' +
+        'adj_p-value: ' + df[(df[adj_p_value_col_name] > adjpval_threshold) | (abs(df[log2fc_med_col_name]) < log2FC_threshold)]['adj_pval_str'] + '<br>' +
+        df[(df[adj_p_value_col_name] > adjpval_threshold) | (abs(df[log2fc_med_col_name]) < log2FC_threshold)]['PSMs_str'],
+    name='Non-significant',
+    ))
+
+    fig.add_trace(go.Scatter(
+        x=df[(df[adj_p_value_col_name] <= adjpval_threshold) & (df[log2fc_med_col_name] >= log2FC_threshold)][log2fc_med_col_name],
+        y=-1 * np.log10(df[(df[adj_p_value_col_name] <= adjpval_threshold) & (df[log2fc_med_col_name] >= log2FC_threshold)][adj_p_value_col_name]),
+        mode='markers',
+        marker=dict(color='red'),
+        text= 'Protein: ' + df[(df[adj_p_value_col_name] <= adjpval_threshold) & (df[log2fc_med_col_name] >= log2FC_threshold)]['Genes'] + '<br>' +
+        'MinLog2FC: ' + df[(df[adj_p_value_col_name] <= adjpval_threshold) & (df[log2fc_med_col_name] >= log2FC_threshold)]['log2FC_str'] + '<br>' +
+        'MedLog2FC: ' + df[(df[adj_p_value_col_name] <= adjpval_threshold) & (df[log2fc_med_col_name] >= log2FC_threshold)]['med_log2FC_str'] + '<br>' +
+        'p-value: ' + df[(df[adj_p_value_col_name] <= adjpval_threshold) & ((df[log2fc_med_col_name]) >= log2FC_threshold)]['pval_str'] + '<br>' +
+        'adj_p-value: ' + df[(df[adj_p_value_col_name] <= adjpval_threshold) & ((df[log2fc_med_col_name]) >= log2FC_threshold)]['adj_pval_str'] + '<br>' +
+        df[(df[adj_p_value_col_name] <= adjpval_threshold) & ((df[log2fc_med_col_name]) >= log2FC_threshold)]['PSMs_str'],
+        name='Up-regulated',
+    ))
+    for _, row in filtered.iterrows():
+        fig.add_annotation(
+            x=row[log2fc_med_col_name],
+            y=-1 * np.log10(row[adj_p_value_col_name])+0.1,
+            text=row['Genes'],
+            showarrow=False,
+            arrowhead=2,
+            font=dict(color='green',size=font_size)
+            )
+            # Customize the plot layout
+    fig.add_vline(x=log2FC_threshold, line_width=3, line_dash="dash", line_color="green")
+    fig.add_vline(x=-log2FC_threshold, line_width=3, line_dash="dash", line_color="green")
+    fig.add_hline(y=-1*np.log10(adjpval_threshold), line_width=1.5, line_dash="dash", line_color="green")
+    fig.add_hline(y=-1*np.log10(adjpval_threshold*0.1), line_width=1.5, line_dash="dash", line_color="green")
+    fig.update_layout(
+        xaxis=dict(range=[-x_lim - 0.5, x_lim + 0.5], title="Log2FC", title_font=dict(size=font_size),tickfont=dict(size=font_size)),
+        yaxis=dict(title="-log10(Adj P-value)", title_font=dict(size=font_size),tickfont=dict(size=font_size)),
+        showlegend=False)
+    if show_title:
+        fig.update_layout(xaxis=dict(zeroline=False),  # Remove x-axis zero line
+        yaxis=dict(zeroline=False),
+        title=f"{file_name} - Log2FC: {log2FC_threshold}; Adjusted P-value: {adjpval_threshold}")
+    # Show the plot
+    
+    return fig.write_html(file_name + '.html')
+
+def condition_comparison(df, bait1, bait2, bait_annotation,bait1_interactomes,bait2_interactomes,peptide_data,tmp_save_path,r_path,fdr_correction=True,
+                         home_path= os.path.join(os.path.dirname(__file__), "Results/")):
+    data = df[df.columns[df.columns.str.contains(f'{bait1}_R|{bait2}_R|Genes')]]
+    data = data.rename(columns={f'{bait2}_R1': 'GFP_R1',
+                                f'{bait2}_R2': 'GFP_R2',
+                                f'{bait2}_R3': 'GFP_R3',
+                                f'{bait2}_R4': 'GFP_R4'})
+    baits = [bait1,'GFP']
+    scaling_factors = {}
+    cond1_columns = [col for col in data.columns if bait1 in col]
+    cond2_columns = [col for col in data.columns if 'GFP' in col]
+    for cond1 in cond1_columns:
+        for cond2 in cond2_columns:
+            ratio_column_name = f"{cond1}:{cond2}"
+            scaling_factors[ratio_column_name] = 1
+    row = data[data['Genes'] == bait_annotation].iloc[0]
+    #data.iloc[:,1:] = np.log2(data.iloc[:,1:])
+    for column in data.columns[1:]:
+        data[column] = data[column]/row[column] * row['GFP_R1']
+    min_dict = data.iloc[:,1:].min().to_dict()
+    for bait in baits:
+        column_names = data.columns[data.columns.str.contains(bait)].tolist()
+    baits_Nas = [elem + '_Nas' for elem in baits]
+    for i in range(len(baits)):
+        data[baits_Nas[i]] = data[data.columns[data.columns.str.contains(baits[i])].tolist()].isna().sum(axis=1)
+    data[[f'{bait1}_t_score',f'{bait1}_p_value',
+        f'{bait1}_MED_log2FC',f'{bait1}_MIN_log2FC',
+        'ratios']] = data.apply(lambda row: calculate_t_dynamic(row,f'{bait1}','GFP',
+                                                                    [f'{bait1}_R1', f'{bait1}_R2',f'{bait1}_R3', f'{bait1}_R4',
+                                                                    'GFP_R1', 'GFP_R2', 'GFP_R3','GFP_R4'],data,scaling_factors), axis=1,result_type='expand')
+    df_split = data['ratios'].apply(pd.Series)
+    df_split.columns = ['R1','R2','R3','R4']
+    df_EB_data = pd.concat([data, df_split], axis=1)
+    df_EB_data.loc[:,['Genes','R1','R2','R3','R4']].to_csv(f'{tmp_save_path}{bait1}vs{bait2}_data.csv', index=False)
+    r_script_path = r_path
+    input_filename = f'{tmp_save_path}{bait1}vs{bait2}_data.csv'
+    subprocess.run(["Rscript", r_script_path, input_filename, f'{tmp_save_path}{bait1}vs{bait2}_EB_data.csv'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    EB_data = pd.read_csv(f'{tmp_save_path}{bait1}vs{bait2}_EB_data.csv').loc[:,['Genes','pvalue','FDR']].rename(columns={'pvalue':f'{bait1}_p_value',
+                                                                                                            'FDR':f'{bait1}_p_value_adjusted'})
+    EB_data = EB_data.merge(df_EB_data.loc[:,['Genes',f'{bait1}_MED_log2FC', f'{bait1}_MIN_log2FC']],on='Genes',how='outer')
+    final = get_peptide_count(peptide_data,EB_data)
+    final_filtered = final[final['Genes'].isin([element for element in (bait1_interactomes + bait2_interactomes) if 'KRT' not in element])]
+    if fdr_correction:
+        final_filtered[f'{bait1}_p_value_adjusted'] = fdrcorrection(final_filtered[f'{bait1}_p_value'].to_numpy())[1]
+        final_filtered.to_csv(home_path + f'{bait1}_vs_{bait2}_filtered_results.csv', index=False)
+    else:
+        pass
+    return final

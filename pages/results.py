@@ -1,0 +1,72 @@
+# Import packages
+import dash
+from dash import Dash, html, dash_table, dcc, callback, Output, Input
+from dash.exceptions import PreventUpdate
+import dash_mantine_components as dmc
+from dash_iconify import DashIconify
+from faicons import icon_svg
+import plotly.graph_objects as go
+import numpy as np
+import os
+import asyncio
+import subprocess
+import glob
+import pandas as pd
+import plotly.express as px
+import dash_bootstrap_components as dbc
+
+# Incorporate data
+df = pd.read_csv('https://raw.githubusercontent.com/plotly/datasets/master/gapminder2007.csv')
+dash.register_page(__name__)
+
+layout = [
+    html.Nav(className='navbar navbar-expand-md navbar-default', children=[
+        html.Div(className='container-fluid', children=[
+            html.A(className='navbar-brand',href='/', children=[
+                html.Img(className='custom-image', src='/assets/YuLabModern.png', height='50px')]),
+        html.Div(id='navbar-collapse-856330', className='collapse navbar-collapse', children=[
+            html.Ul(className='nav navbar-nav nav-underline', children=[
+                html.Li(className='nav-item', children=[
+                    html.A(className='nav-link', href='/', children=[
+                        DashIconify(icon="mdi-light:home",width=30, height=30, rotate=0),
+                        'Homepage'
+                    ])
+                ]),
+                html.Li(className='nav-item', children=[
+                    html.A(className='nav-link', href='explore', children=[
+                        DashIconify(icon="fluent-mdl2:explore-data",width=30, height=30, rotate=0),
+                        'Explore Data'
+                    ])
+                ]),
+                    dbc.DropdownMenu(
+                    label=html.Span([
+                        DashIconify(icon="uim:process", width=30, height=30, rotate=0, style={"marginRight": "8px"}),
+                        "Process Data"
+                    ]),
+                    color="light", 
+                    className="nav-item",
+                    toggle_class_name="dropdown-toggle",
+                    children=[
+                        dbc.DropdownMenuItem("Normal IP DIA-NN Data Process", href="normal"),
+                        dbc.DropdownMenuItem("Condition Comparison DIA-NN Data Process", href="cond"),
+                        dbc.DropdownMenuItem("Whole Proteomics DIA-NN Data Process", href="whole"),
+                    ],
+                    nav=True,
+                    in_navbar=True,
+                    direction="down"
+                ),
+                html.Li(className='nav-item', children=[
+                    html.A(className='nav-link active', href='results', children=[
+                        DashIconify(icon="stash:search-results-solid",width=30,  height=30, rotate=0),
+                        'Show Results'
+                    ])
+                ]),
+                html.Li(className='nav-item', children=[
+                    html.A(className='nav-link', href='document', children=[
+                        DashIconify(icon="basil:document-outline",width=30,  height=30, rotate=0),
+                        'Documents'
+                    ])
+                ])
+            ])
+        ])])])]
+
