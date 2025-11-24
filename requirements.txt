@@ -1,0 +1,13 @@
+dash>=2.16.1
+dash-mantine-components>=0.14.5
+faicons>=0.2.0
+plotly>=5.22.0
+numpy>=1.26.0
+pandas>=2.2.0
+scipy>=1.12.0
+statsmodels>=0.14.1
+dash-bootstrap-components>=1.5.0
+itables>=1.7.1
+shiny>=0.1.9
+dash_iconify==0.1.2
+pyarrow>=12.0.1

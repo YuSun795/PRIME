@@ -6,7 +6,6 @@ args <- commandArgs(trailingOnly=TRUE)
 filename <- args[1]
 df_final = read.csv(filename)
 output_name = args[2]
-
 columns_check = grepl('^R[0-9]',colnames(df_final))
 
 myfit <- limma::lmFit(df_final[,columns_check], method="robust", maxit=1000)

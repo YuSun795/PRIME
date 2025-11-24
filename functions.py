@@ -79,25 +79,35 @@ def checkbox_ui(contents, filename):
             return html.Div(f"Error parsing file: {str(e)}")
 
 def checkbox_table(contents, filename):
-    if contents is None:
-        return html.Div("No file uploaded or no columns found.")
-    else:
-        try:
-            content_type, content_string = contents.split(',')
-            decoded = base64.b64decode(content_string)
-            if filename.endswith('.xls') or filename.endswith('.xlsx'):
-                df = pd.read_excel(io.BytesIO(decoded))
-            elif filename.endswith('.csv'):
-                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
-            elif filename.endswith('.parquet'):
-                df = pd.read_parquet(io.BytesIO(decoded), engine='pyarrow')
-            elif filename.endswith('.tsv') or filename.endswith('.txt'):
-                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t')
-            else:
-                return html.Div("Unsupported file type.")
-            return df
-        except Exception as e:
-            return html.Div(f"Error parsing file: {str(e)}")
+    """Decode uploaded file and return a pandas DataFrame or None on failure."""
+    if contents is None or filename is None:
+        # No file uploaded
+        return None
+
+    try:
+        content_type, content_string = contents.split(',')
+        decoded = base64.b64decode(content_string)
+
+        fname = filename.lower()
+
+        if fname.endswith(('.xls', '.xlsx')):
+            df = pd.read_excel(io.BytesIO(decoded))
+        elif fname.endswith('.csv'):
+            df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
+        elif fname.endswith('.parquet'):
+            df = pd.read_parquet(io.BytesIO(decoded), engine='pyarrow')
+        elif fname.endswith(('.tsv', '.txt')):
+            df = pd.read_csv(io.BytesIO(decoded), sep='\t')
+        else:
+            # Unsupported file type
+            return None
+
+        return df
+
+    except Exception as e:
+        # Log error for debugging, but don't return a Div here
+        print(f"Error parsing file {filename}: {e}", flush=True)
+        return None
 
 def handle_upload(contents, filenames):
         if isinstance(contents, str):
@@ -207,7 +217,7 @@ def show_results_normal_IP(contents,filename,n_clicks, median_filter, allow_nas,
         report_data = checkbox_table(contents[filename.index('report.tsv')], filename[filename.index('report.tsv')])
     else:
         report_data = checkbox_table(contents[filename.index('report.parquet')], filename[filename.index('report.parquet')])
-    if raw_data is None or annotation_data is None or report_data is None or annotation_data.empty or raw_data.empty or report_data.empty or len(baits_value) == 0:
+    if raw_data is None or annotation_data is None or report_data is None or len(baits_value) == 0:
         raise PreventUpdate
     else:
         column_dict = dict(zip(annotation_data.iloc[:,0], annotation_data.iloc[:,1]))
@@ -227,10 +237,9 @@ def show_results_normal_IP(contents,filename,n_clicks, median_filter, allow_nas,
             df_EB_data.loc[:,['Genes','R1','R2','R3','R4']].to_csv(tmp_save_path + bait +"_EB_data.csv", index=False)
             r_script_path = r_path
             input_filename = tmp_save_path + bait +"_EB_data.csv"
-            subprocess.run(["Rscript", r_script_path, input_filename, tmp_save_path + bait +'_results.csv'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["Rscript", r_script_path, input_filename, tmp_save_path + bait +'_results.csv'],check=True)
             EB_data = EB_data.merge(pd.read_csv(tmp_save_path + bait +'_results.csv').loc[:,['Genes','pvalue','FDR']].rename(columns={'pvalue': bait +'_p_value','FDR': bait + '_p_value_adjusted'}),on='Genes', how='outer').merge(df_EB_data.loc[:,['Genes',bait + '_vs_GFP_log2FC', bait +'_vs_GFP_min_log2FC']],on='Genes',how='outer')
-        mapping_dict = {str(key).split('\\')[-1].split('.')[0]: value
-        for key, value in column_dict.items()}
+        mapping_dict = {str(k).split('\\')[-1].split('.')[0]: v for k, v in column_dict.items()}
         report_data['Run'] = report_data['Run'].replace(mapping_dict)
         final = get_peptide_count(report_data,EB_data)
         final.to_csv(result_save_path + 'Results.csv', index=False)

@@ -24,5 +24,9 @@ app.layout = dmc.MantineProvider(
         dash.page_container
     ]
 )
-if __name__ == '__main__':
-    app.run(debug=True)
+if __name__ == "__main__":
+    app.run(
+        host="0.0.0.0",  # 👈 make it visible outside the container
+        port=5065,
+        debug=True
+    )
