@@ -96,6 +96,28 @@ layout = [
                                     multiple=True
                                 ),
                                 html.Div(id='output-data-upload_results'),
+                        ]),
+                        dbc.CardHeader("Upload Label Protein List"),
+                        dbc.CardBody([
+                        dcc.Upload(
+                                    id='upload-protein-label',
+                                    children=html.Div([
+                                        "Please upload the list of proteins that you want to label:\n"
+                                        "Drag and Drop or ",
+                                        html.A('Select Files')
+                                    ],style={'whiteSpace': 'pre-line'},),
+                                    style={
+                                        'width': '100%',
+                                        'height': '100%',
+                                        'lineHeight': '60px',
+                                        'borderWidth': '1px',
+                                        'borderStyle': 'dashed',
+                                        'borderRadius': '5px',
+                                        'textAlign': 'center'
+                                    },
+                                    multiple=True
+                                ),
+                                html.Div(id='output-data-upload_proteinlabel'),
                         ])
                     ]), width=4),
                     dbc.Col(dbc.Card([
@@ -115,7 +137,6 @@ layout = [
                                 max=1,
                                 step=0.01,
                                 value=0.05,
-                                disabled=True,
                                 style={"marginTop": "10px"}
                             ),
                             dmc.NumberInput(
@@ -124,7 +145,6 @@ layout = [
                                 min=0,
                                 step=0.1,
                                 value=1.5,
-                                disabled=True,
                                 style={"marginTop": "10px"}
                             ),
                             dmc.NumberInput(
@@ -133,11 +153,46 @@ layout = [
                                 min=0,
                                 step=1,
                                 value=8,
-                                disabled=True,
                                 style={"marginTop": "10px"}
                             ),
                         ])
+                    ]), width=4),
+                    dbc.Col(dbc.Card([
+                        dbc.CardHeader("Label Proteins"),
+                        dbc.CardBody([
+                            dmc.MultiSelect(
+                                label="Protein Names",
+                                data=["Pandas", "NumPy", "TensorFlow", "PyTorch"],
+                                placeholder="Protein Names",
+                                limit=10,
+                                searchable=True,
+                            )
+                        ]),
+                        dbc.CardBody([
+                            dmc.MultiSelect(
+                                label="UniProt IDs",
+                                data=["Pandas", "NumPy", "TensorFlow", "PyTorch"],
+                                placeholder="UniProt IDs",
+                                limit=10,
+                                searchable=True,
+                            )
+                        ])
                     ]), width=4)
+                    ]),
+                    dbc.Row([
+                        dbc.Col(dbc.Card([
+                        dbc.CardHeader("Volcano Plot"),
+                        dbc.CardBody([
+                            dmc.Button(
+                            "Download Plot",
+                            id="download_plot_normal",
+                            leftSection=DashIconify(icon="tabler:chart-scatter"),
+                            variant="gradient",
+                            gradient={"from": "teal", "to": "lime", "deg": 105}
+                        ),dcc.Download(id="download-plot_normal"),
+                            dcc.Graph(id="processed_volcano_normal")
+                        ])
+                    ]), width=12)
                     ])
                 ])])
         ]))]
