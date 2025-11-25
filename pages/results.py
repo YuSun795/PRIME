@@ -1,6 +1,6 @@
 # Import packages
 import dash
-from dash import Dash, html, dash_table, dcc, callback, Output, Input
+from dash import Dash, html, dash_table, dcc, callback, Output, Input, State
 from dash.exceptions import PreventUpdate
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
@@ -14,6 +14,7 @@ import glob
 import pandas as pd
 import plotly.express as px
 import dash_bootstrap_components as dbc
+import functions as func
 
 # Incorporate data
 df = pd.read_csv('https://raw.githubusercontent.com/plotly/datasets/master/gapminder2007.csv')
@@ -68,5 +69,87 @@ layout = [
                     ])
                 ])
             ])
-        ])])])]
+        ])])]),
+        html.Div(dbc.Container([
+            dcc.Tabs([
+                dcc.Tab(label='Results Overview', children=[
+                    dbc.Row([
+                        dbc.Col(dbc.Card([
+                        dbc.CardHeader("Upload Result File"),
+                        dbc.CardBody([
+                        dcc.Upload(
+                                    id='upload-result',
+                                    children=html.Div([
+                                        "Please upload the PRIME Results:\n"
+                                        "Drag and Drop or ",
+                                        html.A('Select Files')
+                                    ],style={'whiteSpace': 'pre-line'},),
+                                    style={
+                                        'width': '100%',
+                                        'height': '100%',
+                                        'lineHeight': '60px',
+                                        'borderWidth': '1px',
+                                        'borderStyle': 'dashed',
+                                        'borderRadius': '5px',
+                                        'textAlign': 'center'
+                                    },
+                                    multiple=True
+                                ),
+                                html.Div(id='output-data-upload_results'),
+                        ])
+                    ]), width=4),
+                    dbc.Col(dbc.Card([
+                        dbc.CardHeader("Adjust Cutoffs"),
+                        dbc.CardBody([
+                            dmc.RadioGroup(
+                                    children=dmc.Group([dmc.Radio(l, value=k) for k, l in [["pval", "Raw p value"], ["adjpval", "Adjusted p value"]]], my=10),
+                                    id="radiogroup-pval",
+                                    value="adjpval",
+                                    label="Draw Volcano Plot based on:",
+                                    mb=10,
+                                ),   
+                            dmc.NumberInput(
+                                id="pvalue-input",
+                                label="Set p-value cutoff:",
+                                min=0,
+                                max=1,
+                                step=0.01,
+                                value=0.05,
+                                disabled=True,
+                                style={"marginTop": "10px"}
+                            ),
+                            dmc.NumberInput(
+                                id="foldchange-input",
+                                label="Set log2FC cutoff:",
+                                min=0,
+                                step=0.1,
+                                value=1.5,
+                                disabled=True,
+                                style={"marginTop": "10px"}
+                            ),
+                            dmc.NumberInput(
+                                id="precursor-input",
+                                label="Set precursor cutoff:",
+                                min=0,
+                                step=1,
+                                value=8,
+                                disabled=True,
+                                style={"marginTop": "10px"}
+                            ),
+                        ])
+                    ]), width=4)
+                    ])
+                ])])
+        ]))]
 
+@callback(
+    Output(f'output-data-upload_results', 'children'),
+    Input(f'upload-result', 'contents'),
+    State(f'upload-result', 'filename'),
+    prevent_initial_call=True
+)
+def update_output(contents, filenames):
+    if contents:
+        upload_out, checkbox_out = func.handle_upload(contents, filenames)
+        return upload_out, checkbox_out
+    return None, None
