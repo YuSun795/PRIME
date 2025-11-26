@@ -78,6 +78,41 @@ def checkbox_ui(contents, filename):
         except Exception as e:
             return html.Div(f"Error parsing file: {str(e)}")
 
+def checkbox_ui_result(contents, filename):
+    if contents is None:
+        return html.Div("No file uploaded or no columns found.")
+    else:
+        try:
+            content_type, content_string = contents.split(',')
+            decoded = base64.b64decode(content_string)
+            if filename.endswith('.xls') or filename.endswith('.xlsx'):
+                df = pd.read_excel(io.BytesIO(decoded))
+            elif filename.endswith('.csv'):
+                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
+            elif filename.endswith('.tsv') or filename.endswith('.txt'):
+                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t')
+            else:
+                return html.Div("Unsupported file type.")
+            baits = list(set([val.split('_')[0] for val in df.columns if 'p_value' in val]))
+            baits.sort()
+            bait_data = [[bait, bait] for bait in baits]
+            return dbc.Card([
+                        dbc.CardHeader("Select Bait to show the results"),
+                        dbc.CardBody([
+                            dmc.RadioGroup(
+                                id='baits_result',
+                                children=dmc.Group([dmc.Radio(l, value=k) for k, l in bait_data], my=10),
+                                value=baits[0] if baits else None,
+                                mb=10,
+                                ),
+                            dmc.Button("Apply", id='btn_result_bait',
+                                       variant="gradient",
+                                       gradient={"from": "orange", "to": "red"},)
+                        ])
+                    ])
+        except Exception as e:
+            return html.Div(f"Error parsing file: {str(e)}")
+
 def checkbox_table(contents, filename):
     """Decode uploaded file and return a pandas DataFrame or None on failure."""
     if contents is None or filename is None:
@@ -116,6 +151,13 @@ def handle_upload(contents, filenames):
         upload_output = [parse_contents(c, n) for c, n in zip(contents, filenames)]
         checkbox_output = [checkbox_ui(c, n) for c, n in zip(contents, filenames)]
         return upload_output, checkbox_output
+
+def handle_upload_result(contents, filenames):
+        if isinstance(contents, str):
+            contents = [contents]
+            filenames = [filenames]
+        checkbox_output = [checkbox_ui_result(c, n) for c, n in zip(contents, filenames)]
+        return checkbox_output
 
 def conditions_ui(contents, filename):
     if contents is None:

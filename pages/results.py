@@ -96,28 +96,6 @@ layout = [
                                     multiple=True
                                 ),
                                 html.Div(id='output-data-upload_results'),
-                        ]),
-                        dbc.CardHeader("Upload Label Protein List"),
-                        dbc.CardBody([
-                        dcc.Upload(
-                                    id='upload-protein-label',
-                                    children=html.Div([
-                                        "Please upload the list of proteins that you want to label:\n"
-                                        "Drag and Drop or ",
-                                        html.A('Select Files')
-                                    ],style={'whiteSpace': 'pre-line'},),
-                                    style={
-                                        'width': '100%',
-                                        'height': '100%',
-                                        'lineHeight': '60px',
-                                        'borderWidth': '1px',
-                                        'borderStyle': 'dashed',
-                                        'borderRadius': '5px',
-                                        'textAlign': 'center'
-                                    },
-                                    multiple=True
-                                ),
-                                html.Div(id='output-data-upload_proteinlabel'),
                         ])
                     ]), width=4),
                     dbc.Col(dbc.Card([
@@ -176,6 +154,28 @@ layout = [
                                 limit=10,
                                 searchable=True,
                             )
+                        ]),
+                        dbc.CardHeader("Upload Label Protein List"),
+                        dbc.CardBody([
+                        dcc.Upload(
+                                    id='upload-protein-label',
+                                    children=html.Div([
+                                        "Please upload the list of proteins that you want to label:\n"
+                                        "Drag and Drop or ",
+                                        html.A('Select Files')
+                                    ],style={'whiteSpace': 'pre-line'},),
+                                    style={
+                                        'width': '100%',
+                                        'height': '100%',
+                                        'lineHeight': '60px',
+                                        'borderWidth': '1px',
+                                        'borderStyle': 'dashed',
+                                        'borderRadius': '5px',
+                                        'textAlign': 'center'
+                                    },
+                                    multiple=True
+                                ),
+                                html.Div(id='output-data-upload_proteinlabel'),
                         ])
                     ]), width=4)
                     ]),
@@ -205,6 +205,7 @@ layout = [
 )
 def update_output(contents, filenames):
     if contents:
-        upload_out, checkbox_out = func.handle_upload(contents, filenames)
-        return upload_out, checkbox_out
-    return None, None
+        checkbox_out = func.handle_upload_result(contents, filenames)
+        return checkbox_out
+    return None
+
