@@ -185,12 +185,12 @@ layout = [
                         dbc.CardBody([
                             dmc.Button(
                             "Download Plot",
-                            id="download_plot_normal",
+                            id="download_plot_result",
                             leftSection=DashIconify(icon="tabler:chart-scatter"),
                             variant="gradient",
                             gradient={"from": "teal", "to": "lime", "deg": 105}
-                        ),dcc.Download(id="download-plot_normal"),
-                            dcc.Graph(id="processed_volcano_normal")
+                        ),dcc.Download(id="download-plot_result"),
+                            dcc.Graph(id="processed_volcano_result")
                         ])
                     ]), width=12)
                     ])
@@ -209,3 +209,18 @@ def update_output(contents, filenames):
         return checkbox_out
     return None
 
+@callback(
+    Output('processed_volcano_result', 'figure',allow_duplicate=True),
+    Input('btn_result_bait', 'n_clicks'),
+    State('baits_result', 'value'),
+    prevent_initial_call=True,
+)
+
+def update_plot(n_clicks,baits):
+    if n_clicks is None:
+        raise PreventUpdate
+    bait = baits
+    print(bait)
+    psm_cutoff = 5
+    fig = func.processed_volcano(bait, psm_cutoff)
+    return fig
