@@ -16,6 +16,7 @@ import plotly.express as px
 import dash_bootstrap_components as dbc
 import functions as func
 
+
 # Incorporate data
 df = pd.read_csv('https://raw.githubusercontent.com/plotly/datasets/master/gapminder2007.csv')
 dash.register_page(__name__)
@@ -132,27 +133,29 @@ layout = [
                                 step=1,
                                 value=8,
                                 style={"marginTop": "10px"}
-                            ),
-                        ])
+                            )
+                        ]),
                     ]), width=4),
                     dbc.Col(dbc.Card([
                         dbc.CardHeader("Label Proteins"),
                         dbc.CardBody([
                             dmc.MultiSelect(
+                                id="protein_name",
                                 label="Protein Names",
-                                data=["Pandas", "NumPy", "TensorFlow", "PyTorch"],
+                                data=[],
                                 placeholder="Protein Names",
                                 limit=10,
                                 searchable=True,
-                            )
-                        ]),
-                        dbc.CardBody([
+                                nothingFoundMessage="Protein name not found",
+                            ),
                             dmc.MultiSelect(
+                                id="uniprot_id",
                                 label="UniProt IDs",
-                                data=["Pandas", "NumPy", "TensorFlow", "PyTorch"],
+                                data=[],
                                 placeholder="UniProt IDs",
                                 limit=10,
                                 searchable=True,
+                                nothingFoundMessage="Uniport ID not found",
                             )
                         ]),
                         dbc.CardHeader("Upload Label Protein List"),
@@ -175,9 +178,17 @@ layout = [
                                     },
                                     multiple=True
                                 ),
-                                html.Div(id='output-data-upload_proteinlabel'),
+                            html.Div(id='output-data-upload_labels'),
                         ])
                     ]), width=4)
+                    ]),
+                    dbc.Row([
+                        dbc.Col(
+                            html.Div(dmc.Button("Apply", id='btn_result_update',
+                                       variant="gradient",
+                                       gradient={"from": "teal", "to": "blue", "deg": 60},
+                                       fullWidth=True), style={"margin": "15px"}),
+                            width={'size': 8, 'offset': 4}),
                     ]),
                     dbc.Row([
                         dbc.Col(dbc.Card([
@@ -199,15 +210,17 @@ layout = [
 
 @callback(
     Output(f'output-data-upload_results', 'children'),
+    Output("protein_name", "data"),
+    Output("uniprot_id", "data"),
     Input(f'upload-result', 'contents'),
     State(f'upload-result', 'filename'),
     prevent_initial_call=True
 )
 def update_output(contents, filenames):
     if contents:
-        checkbox_out = func.handle_upload_result(contents, filenames)
-        return checkbox_out
-    return None
+        checkbox_out, protein_options, uniport_options = func.handle_upload_result(contents, filenames)
+        return checkbox_out, protein_options,uniport_options
+    return None, None, None
 
 @callback(
     Output('processed_volcano_result', 'figure',allow_duplicate=True),
@@ -219,8 +232,26 @@ def update_output(contents, filenames):
 def update_plot(n_clicks,baits):
     if n_clicks is None:
         raise PreventUpdate
-    bait = baits
-    print(bait)
     psm_cutoff = 5
-    fig = func.processed_volcano(bait, psm_cutoff)
+    fig = func.processed_volcano(baits, psm_cutoff)
     return fig
+
+@callback(
+    Output('processed_volcano_result', 'figure',allow_duplicate=True),
+    Input('btn_result_update', 'n_clicks'),
+    State('baits_result', 'value'),
+    State('radiogroup-pval', 'value'),
+    State('pvalue-input', 'value'),
+    State('foldchange-input', 'value'),
+    State('precursor-input', 'value'),
+    State('protein_name', 'value'),
+    State('uniprot_id', 'value'),
+    prevent_initial_call=True,
+)
+
+def update_plot_cutoff(n_clicks,bait,pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id):
+    if n_clicks is None:
+        raise PreventUpdate
+    else:
+        fig = func.update_volcano(bait,pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id)
+        return fig

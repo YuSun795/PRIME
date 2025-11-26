@@ -107,11 +107,59 @@ def checkbox_ui_result(contents, filename):
                                 ),
                             dmc.Button("Apply", id='btn_result_bait',
                                        variant="gradient",
-                                       gradient={"from": "orange", "to": "red"},)
+                                       gradient={"from": "orange", "to": "red"})
                         ])
                     ])
         except Exception as e:
             return html.Div(f"Error parsing file: {str(e)}")
+
+def update_protein_name(contents, filename):
+    if contents is None:
+        return [], []
+    try:
+        content_type, content_string = contents.split(',')
+        decoded = base64.b64decode(content_string)
+        if filename.endswith('.xls') or filename.endswith('.xlsx'):
+            df = pd.read_excel(io.BytesIO(decoded))
+        elif filename.endswith('.csv'):
+            df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
+        elif filename.endswith(('.tsv', '.txt')):
+            df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t')
+        else:
+            print("Unsupported file type:", filename)
+            return []
+        if 'Genes' not in list(df.columns):
+            print("P Required columns not found")
+            return []
+        gene_names = df['Genes'].dropna().unique().tolist()
+        return gene_names
+    except Exception as e:
+        print("Error parsing file:", e)
+        return []
+
+def update_uniprot_id(contents, filename):
+    if contents is None:
+        return [], []
+    try:
+        content_type, content_string = contents.split(',')
+        decoded = base64.b64decode(content_string)
+        if filename.endswith('.xls') or filename.endswith('.xlsx'):
+            df = pd.read_excel(io.BytesIO(decoded))
+        elif filename.endswith('.csv'):
+            df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
+        elif filename.endswith(('.tsv', '.txt')):
+            df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t')
+        else:
+            print("Unsupported file type:", filename)
+            return []
+        if 'Protein.Group' not in list(df.columns):
+            print("U Required columns not found")
+            return []
+        uniport_id = df['Protein.Group'].dropna().unique().tolist()
+        return uniport_id
+    except Exception as e:
+        print("Error parsing file:", e)
+        return []
 
 def checkbox_table(contents, filename):
     """Decode uploaded file and return a pandas DataFrame or None on failure."""
@@ -157,7 +205,9 @@ def handle_upload_result(contents, filenames):
             contents = [contents]
             filenames = [filenames]
         checkbox_output = [checkbox_ui_result(c, n) for c, n in zip(contents, filenames)]
-        return checkbox_output
+        protein_options = [update_protein_name(c, n) for c, n in zip(contents, filenames)]
+        uniport_options = [update_uniprot_id(c, n) for c, n in zip(contents, filenames)]
+        return checkbox_output, protein_options[0], uniport_options[0]
 
 def conditions_ui(contents, filename):
     if contents is None:
@@ -650,6 +700,163 @@ def get_peptide_count(df,data):
         data[baits[i] + '_count'] = data[baits[i] + '_count'].astype(int)
     result = data.merge(df.loc[:,['Protein.Group','Genes']].drop_duplicates(['Genes']), how='left',on='Genes')
     return result
+
+def update_volcano(bait, pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id):
+    font_size = 15
+    pval_cutoff = float(pval_cutoff)
+    foldchange_cutoff = float(foldchange_cutoff)
+    precursor_cutoff = int(precursor_cutoff)
+
+    result_save_path = os.path.join(os.path.dirname(__file__), "Results/")
+    data = pd.read_csv(os.path.join(result_save_path, "Results.csv"))
+    label_proteins = data[(data['Genes'].isin(protein_name)) | (data['Protein.Group'].isin(uniprot_id))]
+    # Early exit if no data / no pval column
+    if data.empty or f"{bait}_p_value" not in data.columns:
+        return go.Figure()
+
+    # Keep only relevant columns and apply precursor/Genes filter
+    data = data[data.columns[data.columns.str.contains(str(bait) + "|Genes|Protein|_count")]]
+    data = data[(data[f"{bait}_count"] >= precursor_cutoff) | (data["Genes"] == bait)]
+
+    # Identify key columns
+    log2_columns = str(data.columns[(~data.columns.str.contains("_min_log2FC")) &
+                                    (data.columns.str.contains("_log2FC"))][0])
+    min_log2_columns = str(data.columns[data.columns.str.contains("_min_log2FC")][0])
+    adjpval_columns = str(data.columns[data.columns.str.contains("adjusted")][0])
+    rawpval_columns = str(data.columns[(~data.columns.str.contains("adjusted")) &
+                                       (data.columns.str.contains("p_value"))][0])
+    protein_columns = str(data.columns[data.columns.str.contains("Genes")][0])
+
+    # Add formatted string columns
+    for new_col, src in [
+        ("MED_log2FC", log2_columns),
+        ("MIN_log2FC", min_log2_columns),
+        ("RAW_pval", rawpval_columns),
+        ("Adjpval", adjpval_columns),
+    ]:
+        data[new_col] = data[src].round(4).astype(str)
+
+    data = data.fillna(1)
+
+    # Build PSMs_str tooltip column
+    pepcounts = data.columns[data.columns.str.contains("PepCount|count|PSM")]
+    data["PSMs_str"] = data[pepcounts].apply(
+        lambda row: "<br>".join(
+            [f"{col}: {val}" for col, val in row.items() if pd.notnull(val)]
+        ),
+        axis=1,
+    )
+
+    # Choose which p-value column to use
+    if pvalue_type == "adjpval":
+        y_col = adjpval_columns
+        y_title = "-log10(Adj P-value)"
+    else:
+        y_col = rawpval_columns
+        y_title = "-log10(Raw P-value)"
+
+    # Split into up / down / non-significant
+    downregulated_df = data[
+        (data[y_col] < pval_cutoff)
+        & (data[log2_columns] <= -foldchange_cutoff)
+        & (data[log2_columns] < 0)
+    ]
+    upregulated_df = data[
+        (data[y_col] < pval_cutoff)
+        & (data[log2_columns] >= foldchange_cutoff)
+        & (data[log2_columns] > 0)
+    ]
+    non_df = data[
+        ~data[protein_columns].isin(
+            downregulated_df[protein_columns].tolist()
+            + upregulated_df[protein_columns].tolist()
+        )
+    ]
+
+    # Helper for hover text
+    def tooltip(df):
+        return (
+            "Protein: " + df[protein_columns] + "<br>"
+            "MED log2FC: " + df["MED_log2FC"] + "<br>"
+            "MIN log2FC: " + df["MIN_log2FC"] + "<br>"
+            "RAW pval:" + df["RAW_pval"] + "<br>"
+            "Adjpval:" + df["Adjpval"] + "<br>"
+            + df["PSMs_str"]
+        )
+
+    fig = go.Figure()
+    x_lim = max(abs(data[log2_columns]))
+
+    # Layout
+    fig.update_layout(
+        xaxis=dict(
+            range=[-x_lim - 0.5, x_lim + 0.5],
+            title="Log2FC",
+            title_font=dict(size=font_size),
+            tickfont=dict(size=font_size),
+        ),
+        yaxis=dict(
+            title=y_title,
+            title_font=dict(size=font_size),
+            tickfont=dict(size=font_size),
+        ),
+        showlegend=False,
+    )
+
+    # Down, non-sig, up
+    fig.add_trace(
+        go.Scatter(
+            x=downregulated_df[log2_columns],
+            y=-np.log10(downregulated_df[y_col]),
+            mode="markers",
+            marker=dict(color="blue"),
+            text=tooltip(downregulated_df),
+            name="Down-regulated",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=non_df[log2_columns],
+            y=-np.log10(non_df[y_col]),
+            mode="markers",
+            marker=dict(color="grey"),
+            text=tooltip(non_df),
+            name="Non-significant",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=upregulated_df[log2_columns],
+            y=-np.log10(upregulated_df[y_col]),
+            mode="markers",
+            marker=dict(color="red"),
+            text=tooltip(upregulated_df),
+            name="Up-regulated",
+        )
+    )
+
+    # Threshold lines
+    fig.add_vline(x=foldchange_cutoff, line_width=3, line_dash="dash", line_color="green")
+    fig.add_vline(x=-foldchange_cutoff, line_width=3, line_dash="dash", line_color="green")
+    fig.add_hline(y=-np.log10(pval_cutoff), line_width=1.5, line_dash="dash", line_color="green")
+    fig.add_hline(
+        y=-np.log10(pval_cutoff * 0.1), line_width=1.5, line_dash="dash", line_color="green"
+    )
+
+    # Highlight bait if present
+    for _, row in label_proteins.iterrows():
+        fig.add_annotation(
+            x=row[log2_columns],
+            y=-1 * np.log10(row[y_col])+0.1,
+            text=row['Genes'],
+            showarrow=False,
+            arrowhead=2,
+            font=dict(color='green',size=font_size)
+            )
+
+    fig.write_html(os.path.join(result_save_path, f"{bait}_modified.html"))
+    return fig
+        
 
 def processed_volcano(bait,psm_cutoff):
     font_size = 15
