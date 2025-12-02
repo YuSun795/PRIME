@@ -200,8 +200,18 @@ layout = [
                             leftSection=DashIconify(icon="tabler:chart-scatter"),
                             variant="gradient",
                             gradient={"from": "teal", "to": "lime", "deg": 105}
-                        ),dcc.Download(id="download-plot_result"),
-                            dcc.Graph(id="processed_volcano_result")
+                        ),
+                        dcc.Download(id="download-plot_result"),
+                        dmc.Button(
+                            "Download Network Table",
+                            id="download_table_result",
+                            leftSection=DashIconify(icon="tabler:chart-scatter"),
+                            variant="gradient",
+                            gradient={"from": "teal", "to": "lime", "deg": 105},
+                            style={"marginLeft": "10px"}
+                        ),
+                        dcc.Download(id="download-table_result"),
+                        dcc.Graph(id="processed_volcano_result")
                         ])
                     ]), width=12)
                     ])
@@ -255,3 +265,27 @@ def update_plot_cutoff(n_clicks,bait,pvalue_type, pval_cutoff, foldchange_cutoff
     else:
         fig = func.update_volcano(bait,pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id)
         return fig
+    
+@callback(
+    Output('download-plot_result', 'data'),
+    Input('download_plot_result', 'n_clicks'),
+    State('baits_result', 'value'),
+    prevent_initial_call=True,
+)
+
+def download_plot(n_clicks,bait):
+    if n_clicks is None:
+        raise PreventUpdate
+    return dcc.send_file(os.path.join(os.path.dirname(os.path.dirname(__file__)), f"Results/{bait}_modified.html"))
+
+@callback(
+    Output('download-table_result', 'data'),
+    Input('download_table_result', 'n_clicks'),
+    State('baits_result', 'value'),
+    prevent_initial_call=True,
+)
+
+def download_table(n_clicks,bait):
+    if n_clicks is None:
+        raise PreventUpdate
+    return dcc.send_file(os.path.join(os.path.dirname(os.path.dirname(__file__)), f"Results/{bait}_network.csv"))

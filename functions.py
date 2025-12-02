@@ -736,8 +736,6 @@ def update_volcano(bait, pvalue_type, pval_cutoff, foldchange_cutoff, precursor_
     ]:
         data[new_col] = data[src].round(4).astype(str)
 
-    data = data.fillna(1)
-
     # Build PSMs_str tooltip column
     pepcounts = data.columns[data.columns.str.contains("PepCount|count|PSM")]
     data["PSMs_str"] = data[pepcounts].apply(
@@ -855,6 +853,7 @@ def update_volcano(bait, pvalue_type, pval_cutoff, foldchange_cutoff, precursor_
             )
 
     fig.write_html(os.path.join(result_save_path, f"{bait}_modified.html"))
+    upregulated_df.to_csv(os.path.join(result_save_path, f"{bait}_network.csv"), index=False)
     return fig
         
 
