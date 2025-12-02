@@ -233,6 +233,18 @@ def update_output(contents, filenames):
     return None, None, None
 
 @callback(
+    Output(f'output-data-upload_labels', 'children'),
+    Input(f'upload-protein-label', 'contents'),
+    State(f'upload-protein-label', 'filename'),
+    prevent_initial_call=True
+)
+def update_output_label_protein(contents, filenames):
+    if contents:
+        label_proteins = func.handle_upload_result_label_protein(contents, filenames)
+        return label_proteins
+    return None
+
+@callback(
     Output('processed_volcano_result', 'figure',allow_duplicate=True),
     Input('btn_result_bait', 'n_clicks'),
     State('baits_result', 'value'),
@@ -256,14 +268,15 @@ def update_plot(n_clicks,baits):
     State('precursor-input', 'value'),
     State('protein_name', 'value'),
     State('uniprot_id', 'value'),
+    State('label_proteins', 'value'),
     prevent_initial_call=True,
 )
 
-def update_plot_cutoff(n_clicks,bait,pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id):
+def update_plot_cutoff(n_clicks,bait,pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id, label_list):
     if n_clicks is None:
         raise PreventUpdate
     else:
-        fig = func.update_volcano(bait,pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id)
+        fig = func.update_volcano(bait,pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id, label_list)
         return fig
     
 @callback(

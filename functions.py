@@ -112,6 +112,33 @@ def checkbox_ui_result(contents, filename):
                     ])
         except Exception as e:
             return html.Div(f"Error parsing file: {str(e)}")
+        
+def checkbox_ui_result_label_proteins(contents, filename):
+    if contents is None:
+        return html.Div("No file uploaded or no columns found.")
+    else:
+        try:
+            content_type, content_string = contents.split(',')
+            decoded = base64.b64decode(content_string)
+            if filename.endswith('.xls') or filename.endswith('.xlsx'):
+                df = pd.read_excel(io.BytesIO(decoded),header=None)
+            elif filename.endswith('.csv'):
+                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')),header=None)
+            elif filename.endswith('.tsv') or filename.endswith('.txt'):
+                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t',header=None)
+            else:
+                return html.Div("Unsupported file type.")
+            return dbc.Card([
+                        dbc.CardHeader("Proteins that you want to label in the volcano plot:"),
+                        dbc.CardBody([
+                            dmc.Textarea(
+                                id='label_proteins',
+                                value=str(', '.join(df[0].dropna().unique().tolist())),
+                                )
+                        ])
+                    ])
+        except Exception as e:
+            return html.Div(f"Error parsing file: {str(e)}")
 
 def update_protein_name(contents, filename):
     if contents is None:
@@ -208,6 +235,13 @@ def handle_upload_result(contents, filenames):
         protein_options = [update_protein_name(c, n) for c, n in zip(contents, filenames)]
         uniport_options = [update_uniprot_id(c, n) for c, n in zip(contents, filenames)]
         return checkbox_output, protein_options[0], uniport_options[0]
+
+def handle_upload_result_label_protein(contents, filenames):
+        if isinstance(contents, str):
+            contents = [contents]
+            filenames = [filenames]
+        protein_list = [checkbox_ui_result_label_proteins(c, n) for c, n in zip(contents, filenames)]
+        return protein_list
 
 def conditions_ui(contents, filename):
     if contents is None:
@@ -701,15 +735,16 @@ def get_peptide_count(df,data):
     result = data.merge(df.loc[:,['Protein.Group','Genes']].drop_duplicates(['Genes']), how='left',on='Genes')
     return result
 
-def update_volcano(bait, pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id):
+def update_volcano(bait, pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id, label_list):
     font_size = 15
     pval_cutoff = float(pval_cutoff)
     foldchange_cutoff = float(foldchange_cutoff)
     precursor_cutoff = int(precursor_cutoff)
-
+    label_list = [item.strip() for item in label_list.split(',')] if label_list else []
+    print(label_list)
     result_save_path = os.path.join(os.path.dirname(__file__), "Results/")
     data = pd.read_csv(os.path.join(result_save_path, "Results.csv"))
-    label_proteins = data[(data['Genes'].isin(protein_name)) | (data['Protein.Group'].isin(uniprot_id))]
+    label_proteins = data[(data['Genes'].isin(protein_name)) | (data['Protein.Group'].isin(uniprot_id)) | (data['Genes'].isin(label_list)) | (data['Protein.Group'].isin(label_list))]
     # Early exit if no data / no pval column
     if data.empty or f"{bait}_p_value" not in data.columns:
         return go.Figure()
