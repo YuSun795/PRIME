@@ -78,7 +78,7 @@ layout = [
             html.P('This is a web-based platform for analyzing proteomics data.'),
             html.P('It provides a user-friendly interface for data exploration, processing, and visualization.'),
             html.P('You can upload your data, perform various analyses, and generate reports.'),
-            html.Img(className='custom-image', src='/assets/overview.jpg',style={'marginTop': '40px'}),
+            #html.Img(className='custom-image', src='/assets/overview.jpg',style={'marginTop': '40px'}),
         ]),
     ])
 ]

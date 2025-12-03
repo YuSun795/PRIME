@@ -304,6 +304,7 @@ layout = [
     prevent_initial_call=True
 )
 def update_output(contents, filenames):
+    func.cleanup_tmp()
     if contents:
         upload_out, checkbox_out = func.handle_upload_cond(contents, filenames)
         return upload_out, checkbox_out

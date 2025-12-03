@@ -248,6 +248,7 @@ layout = [
     prevent_initial_call=True
 )
 def update_output(contents, filenames):
+    func.cleanup_tmp()
     if contents:
         upload_out, checkbox_out = func.handle_upload(contents, filenames)
         return upload_out, checkbox_out
@@ -283,14 +284,13 @@ def show_results_normal_IP(contents,filename, n_clicks, median_filter, allow_nas
     Output('processed_volcano_normal', 'figure',allow_duplicate=True),
     Input('btn_normal', 'n_clicks'),
     Input('psms_cutoff_normal', 'value'),
-    State('result_baits_normal', 'children'),
+    State('result_baits_normal', 'value'),
     prevent_initial_call=True,
 )
 
-def update_plot(n_clicks,psm_cutoff,baits):
+def update_plot(n_clicks,psm_cutoff,bait):
     if n_clicks is None:
         raise PreventUpdate
-    bait = baits['props']['value']
     fig = func.processed_volcano(bait,psm_cutoff)
     return fig
 

@@ -16,6 +16,7 @@ import plotly.express as px
 import dash_bootstrap_components as dbc
 import flask
 
+
 app = Dash(__name__, 
            use_pages=True,
            external_stylesheets=[dbc.themes.BOOTSTRAP, dbc.icons.FONT_AWESOME],
@@ -26,9 +27,10 @@ app.layout = dmc.MantineProvider(
         dash.page_container
     ]
 )
+
 if __name__ == "__main__":
     app.run(
-        host="0.0.0.0",  # 👈 make it visible outside the container
+        host="0.0.0.0",  
         port=5065,
         debug=True
     )

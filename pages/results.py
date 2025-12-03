@@ -178,7 +178,14 @@ layout = [
                                     },
                                     multiple=True
                                 ),
-                            html.Div(id='output-data-upload_labels'),
+                            dbc.Card([
+                        dbc.CardHeader("Proteins that you want to label in the volcano plot:"),
+                        dbc.CardBody([
+                            dmc.Textarea(
+                                id='label_proteins',
+                                value='',
+                                )])
+                    ]),
                         ])
                     ]), width=4)
                     ]),
@@ -227,13 +234,14 @@ layout = [
     prevent_initial_call=True
 )
 def update_output(contents, filenames):
+    func.cleanup_tmp()
     if contents:
         checkbox_out, protein_options, uniport_options = func.handle_upload_result(contents, filenames)
         return checkbox_out, protein_options,uniport_options
     return None, None, None
 
 @callback(
-    Output(f'output-data-upload_labels', 'children'),
+    Output(f'label_proteins', 'value'),
     Input(f'upload-protein-label', 'contents'),
     State(f'upload-protein-label', 'filename'),
     prevent_initial_call=True
@@ -254,8 +262,7 @@ def update_output_label_protein(contents, filenames):
 def update_plot(n_clicks,baits):
     if n_clicks is None:
         raise PreventUpdate
-    psm_cutoff = 5
-    fig = func.processed_volcano(baits, psm_cutoff)
+    fig = func.processed_volcano(baits,psm_cutoff=5)
     return fig
 
 @callback(
@@ -272,11 +279,11 @@ def update_plot(n_clicks,baits):
     prevent_initial_call=True,
 )
 
-def update_plot_cutoff(n_clicks,bait,pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id, label_list):
+def update_plot_cutoff(n_clicks,bait,pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id, label_proteins):
     if n_clicks is None:
         raise PreventUpdate
     else:
-        fig = func.update_volcano(bait,pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id, label_list)
+        fig = func.update_volcano(bait,pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id, label_proteins)
         return fig
     
 @callback(

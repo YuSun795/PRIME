@@ -23,6 +23,16 @@ import re
 from itertools import combinations
 r_path = os.path.join(os.path.dirname(__file__), "EB_Test.R")
 
+TMP_DIR = "Results"
+
+def cleanup_tmp():
+    if os.path.exists(TMP_DIR):
+        for f in glob.glob(os.path.join(TMP_DIR, "*")):
+            try:
+                os.remove(f)
+            except:
+                pass
+
 def parse_contents(contents, filename):
     content_type, content_string = contents.split(',')
     try:
@@ -96,6 +106,7 @@ def checkbox_ui_result(contents, filename):
             baits = list(set([val.split('_')[0] for val in df.columns if 'p_value' in val]))
             baits.sort()
             bait_data = [[bait, bait] for bait in baits]
+            df.to_csv(os.path.join(os.path.dirname(__file__), "Results/Results.csv"), index=False)
             return dbc.Card([
                         dbc.CardHeader("Select Bait to show the results"),
                         dbc.CardBody([
@@ -113,7 +124,7 @@ def checkbox_ui_result(contents, filename):
         except Exception as e:
             return html.Div(f"Error parsing file: {str(e)}")
         
-def checkbox_ui_result_label_proteins(contents, filename):
+def update_protein_labels(contents, filename):
     if contents is None:
         return html.Div("No file uploaded or no columns found.")
     else:
@@ -128,15 +139,8 @@ def checkbox_ui_result_label_proteins(contents, filename):
                 df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t',header=None)
             else:
                 return html.Div("Unsupported file type.")
-            return dbc.Card([
-                        dbc.CardHeader("Proteins that you want to label in the volcano plot:"),
-                        dbc.CardBody([
-                            dmc.Textarea(
-                                id='label_proteins',
-                                value=str(', '.join(df[0].dropna().unique().tolist())),
-                                )
-                        ])
-                    ])
+            value=str(', '.join(df[0].dropna().unique().tolist()))
+            return value
         except Exception as e:
             return html.Div(f"Error parsing file: {str(e)}")
 
@@ -240,8 +244,8 @@ def handle_upload_result_label_protein(contents, filenames):
         if isinstance(contents, str):
             contents = [contents]
             filenames = [filenames]
-        protein_list = [checkbox_ui_result_label_proteins(c, n) for c, n in zip(contents, filenames)]
-        return protein_list
+        protein_list = [update_protein_labels(c, n) for c, n in zip(contents, filenames)]
+        return protein_list[0]
 
 def conditions_ui(contents, filename):
     if contents is None:
@@ -735,15 +739,16 @@ def get_peptide_count(df,data):
     result = data.merge(df.loc[:,['Protein.Group','Genes']].drop_duplicates(['Genes']), how='left',on='Genes')
     return result
 
-def update_volcano(bait, pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id, label_list):
+def update_volcano(bait, pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id, label_list=','):
+    result_save_path = os.path.join(os.path.dirname(__file__), "Results/")
+    data = pd.read_csv(result_save_path + 'Results.csv')
     font_size = 15
     pval_cutoff = float(pval_cutoff)
     foldchange_cutoff = float(foldchange_cutoff)
     precursor_cutoff = int(precursor_cutoff)
-    label_list = [item.strip() for item in label_list.split(',')] if label_list else []
-    print(label_list)
-    result_save_path = os.path.join(os.path.dirname(__file__), "Results/")
-    data = pd.read_csv(os.path.join(result_save_path, "Results.csv"))
+    label_list = [item.strip() for item in label_list.split(',')]
+    if len(label_list) == 1 and label_list[0] == '':
+        label_list = []
     label_proteins = data[(data['Genes'].isin(protein_name)) | (data['Protein.Group'].isin(uniprot_id)) | (data['Genes'].isin(label_list)) | (data['Protein.Group'].isin(label_list))]
     # Early exit if no data / no pval column
     if data.empty or f"{bait}_p_value" not in data.columns:
@@ -1083,7 +1088,6 @@ def processed_volcano_cond(bait,comparison,condition):
         else:
             fig.write_html(result_save_path + f'{comparison}_filtered.html')
         return fig
-
 def volcano(file_name, data, UniProt_ID,p_value_col_name,adj_p_value_col_name, log2fc_med_col_name, log2fc_col_name, log2FC_threshold = 1, adjpval_threshold=0.05, font_size=15, show_title=False):
     fig = go.Figure()
     df = data.copy()
