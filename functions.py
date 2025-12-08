@@ -372,7 +372,8 @@ def show_results_normal_IP(contents,filename,n_clicks, median_filter, allow_nas,
         mapping_dict = {str(k).split('\\')[-1].split('.')[0]: v for k, v in column_dict.items()}
         report_data['Run'] = report_data['Run'].replace(mapping_dict)
         final = get_peptide_count(report_data,EB_data)
-        final.to_csv(result_save_path + 'Results.csv', index=False)
+        savename = "_".join(sorted(baits_value)) + "_results.csv"
+        final.to_csv(result_save_path + savename, index=False)
         files = glob.glob(os.path.join(tmp_save_path, '*'))
         for f in files:
             if os.path.isfile(f):
@@ -388,7 +389,7 @@ def show_results_normal_IP(contents,filename,n_clicks, median_filter, allow_nas,
         sort_action="native",
         sort_mode="multi"
     )
-    fig = processed_volcano(baits_value[0],psm_cutoff)
+    fig = processed_volcano(baits_value[0],psm_cutoff,savename)
     options = [[i,i] for i in baits_value]
     return fig, table, dmc.RadioGroup(
             children=dmc.Group([dmc.Radio(l, value=k) for k, l in options], my=10),
@@ -897,11 +898,11 @@ def update_volcano(bait, pvalue_type, pval_cutoff, foldchange_cutoff, precursor_
     return fig
         
 
-def processed_volcano(bait,psm_cutoff):
+def processed_volcano(bait,psm_cutoff,savename):
     font_size = 15
     fig = go.Figure()
     result_save_path = os.path.join(os.path.dirname(__file__), "Results/")
-    data = pd.read_csv(result_save_path + 'Results.csv')
+    data = pd.read_csv(result_save_path + savename)
     if data.empty:
         pass
     elif bait +'_p_value' not in data.columns:

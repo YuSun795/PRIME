@@ -77,6 +77,7 @@ layout = [
                                     children=html.Div([
                                         "Please upload the DIA-NN Results:\n"
                                         "1. Report.tsv\n"
+                                        "OR Report.parquet\n"
                                         "2. report.unique_genes_matrix.tsv\n"
                                         "3. Annotation.csv\n"
                                         "Drag and Drop or ",
@@ -285,14 +286,17 @@ def show_results_normal_IP(contents,filename, n_clicks, median_filter, allow_nas
     Input('btn_normal', 'n_clicks'),
     Input('psms_cutoff_normal', 'value'),
     State('result_baits_normal', 'children'),
+    State('checkbox_ui_output_normal', 'children'),
     prevent_initial_call=True,
 )
 
-def update_plot(n_clicks,psm_cutoff,baits):
+def update_plot(n_clicks,psm_cutoff,baits,selected_baits):
     if n_clicks is None:
         raise PreventUpdate
     bait = baits['props']['value']
-    fig = func.processed_volcano(bait,psm_cutoff)
+    baits_value = selected_baits[0]['props']['value']
+    savename = "_".join(sorted(baits_value)) + "_results.csv"
+    fig = func.processed_volcano(bait,psm_cutoff,savename)
     return fig
 
 ### Download volcano plot Callback ###
@@ -313,10 +317,13 @@ def download_plot(n_clicks,baits):
 @callback(
     Output('download-table_normal', 'data'),
     Input('download_table_normal', 'n_clicks'),
+    State('checkbox_ui_output_normal', 'children'),
     prevent_initial_call=True,
 )
 
-def download_table(n_clicks):
+def download_table(n_clicks,baits):
     if n_clicks is None:
         raise PreventUpdate
-    return dcc.send_file(os.path.join(os.path.dirname(os.path.dirname(__file__)), f"Results/Results.csv"))
+    baits_value = baits[0]['props']['value']
+    savename = "_".join(sorted(baits_value)) + "_results.csv"
+    return dcc.send_file(os.path.join(os.path.dirname(os.path.dirname(__file__)), f"Results/{savename}"))
