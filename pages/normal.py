@@ -284,13 +284,14 @@ def show_results_normal_IP(contents,filename, n_clicks, median_filter, allow_nas
     Output('processed_volcano_normal', 'figure',allow_duplicate=True),
     Input('btn_normal', 'n_clicks'),
     Input('psms_cutoff_normal', 'value'),
-    State('result_baits_normal', 'value'),
+    State('result_baits_normal', 'children'),
     prevent_initial_call=True,
 )
 
-def update_plot(n_clicks,psm_cutoff,bait):
+def update_plot(n_clicks,psm_cutoff,baits):
     if n_clicks is None:
         raise PreventUpdate
+    bait = baits['props']['value']
     fig = func.processed_volcano(bait,psm_cutoff)
     return fig
 
