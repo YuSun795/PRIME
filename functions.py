@@ -106,7 +106,8 @@ def checkbox_ui_result(contents, filename):
             baits = list(set([val.split('_')[0] for val in df.columns if 'p_value' in val]))
             baits.sort()
             bait_data = [[bait, bait] for bait in baits]
-            df.to_csv(os.path.join(os.path.dirname(__file__), "Results/Results.csv"), index=False)
+            savename = "_".join(baits) + "_results.csv"
+            df.to_csv(os.path.join(os.path.dirname(__file__), f"Results/{savename}"), index=False)
             return dbc.Card([
                         dbc.CardHeader("Select Bait to show the results"),
                         dbc.CardBody([
@@ -740,9 +741,9 @@ def get_peptide_count(df,data):
     result = data.merge(df.loc[:,['Protein.Group','Genes']].drop_duplicates(['Genes']), how='left',on='Genes')
     return result
 
-def update_volcano(bait, pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id, label_list=','):
+def update_volcano(savename,bait, pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id, label_list=','):
     result_save_path = os.path.join(os.path.dirname(__file__), "Results/")
-    data = pd.read_csv(result_save_path + 'Results.csv')
+    data = pd.read_csv(result_save_path + savename)
     font_size = 15
     pval_cutoff = float(pval_cutoff)
     foldchange_cutoff = float(foldchange_cutoff)

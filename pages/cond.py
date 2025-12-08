@@ -77,6 +77,7 @@ layout = [
                                     children=html.Div([
                                         "Please upload the DIA-NN Results:\n"
                                         "1. Report.tsv\n"
+                                        "OR Report.parquet\n"
                                         "2. report.unique_genes_matrix.tsv\n"
                                         "3. Annotation.csv\n"
                                         "Drag and Drop or ",

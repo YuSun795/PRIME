@@ -256,18 +256,25 @@ def update_output_label_protein(contents, filenames):
     Output('processed_volcano_result', 'figure',allow_duplicate=True),
     Input('btn_result_bait', 'n_clicks'),
     State('baits_result', 'value'),
+    State('baits_result', 'children'),
     prevent_initial_call=True,
 )
 
-def update_plot(n_clicks,baits):
+def update_plot(n_clicks,selected_bait,baits):
     if n_clicks is None:
         raise PreventUpdate
-    fig = func.processed_volcano(baits,psm_cutoff=5)
+    baits_value = []
+    for i in range(len(baits['props']['children'])):
+        baits_value.append(baits['props']['children'][i]['props']['label'])
+    savename = "_".join(sorted(baits_value)) + "_results.csv"
+    psm_cutoff=5
+    fig = func.processed_volcano(selected_bait,psm_cutoff,savename)
     return fig
 
 @callback(
     Output('processed_volcano_result', 'figure',allow_duplicate=True),
     Input('btn_result_update', 'n_clicks'),
+    State('baits_result', 'children'),
     State('baits_result', 'value'),
     State('radiogroup-pval', 'value'),
     State('pvalue-input', 'value'),
@@ -279,11 +286,15 @@ def update_plot(n_clicks,baits):
     prevent_initial_call=True,
 )
 
-def update_plot_cutoff(n_clicks,bait,pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id, label_proteins):
+def update_plot_cutoff(n_clicks,baits,selected_bait,pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id, label_proteins):
     if n_clicks is None:
         raise PreventUpdate
     else:
-        fig = func.update_volcano(bait,pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id, label_proteins)
+        baits_value = []
+        for i in range(len(baits['props']['children'])):
+            baits_value.append(baits['props']['children'][i]['props']['label'])
+        savename = "_".join(sorted(baits_value)) + "_results.csv"
+        fig = func.update_volcano(savename,selected_bait,pvalue_type, pval_cutoff, foldchange_cutoff, precursor_cutoff,protein_name, uniprot_id, label_proteins)
         return fig
     
 @callback(
