@@ -353,23 +353,24 @@ def show_results_normal_IP(contents,filename,n_clicks, median_filter, allow_nas,
     else:
         column_dict = dict(zip(annotation_data.iloc[:,0], annotation_data.iloc[:,1]))
         data = raw_data.rename(columns=column_dict)
-        GFP_columns = data.columns[data.columns.isin(annotation_data[annotation_data['Control']==True]['Runs'].tolist())].tolist()
+        control_columns = data.columns[data.columns.isin(annotation_data[annotation_data['Control']==True]['Runs'].tolist())].tolist()
+        control_name = control_columns[0].split('_')[0]
         filtered_baits = [item for item in data.columns if any(bait in item for bait in baits_value)]
-        selected_data = data.loc[:,['Genes'] + filtered_baits + GFP_columns]
+        selected_data = data.loc[:,['Genes'] + filtered_baits + control_columns]
         if median_filter == 0:
-            dataframe = get_final_data(selected_data,GFP_columns,'OST',filter_on=False)
+            dataframe = get_final_data(selected_data,control_columns,'OST',filter_on=False)
         else:
-            dataframe = get_final_data(selected_data,GFP_columns,'OST',median_filter_threshold = 4 - allow_nas, median_filter_cutoff = median_filter/100,allow_nas=allow_nas,filter_on=True)
+            dataframe = get_final_data(selected_data,control_columns,'OST',median_filter_threshold = 4 - allow_nas, median_filter_cutoff = median_filter/100,allow_nas=allow_nas,filter_on=True)
         EB_data = dataframe.iloc[:,0:1]
         for bait in baits_value:
-            df_split = dataframe[bait + '_vs_GFP_ratios'].apply(pd.Series)
+            df_split = dataframe[bait + f'_vs_{control_name}_ratios'].apply(pd.Series)
             df_split.columns = ['R1','R2','R3','R4']
             df_EB_data = pd.concat([dataframe, df_split], axis=1)
             df_EB_data.loc[:,['Genes','R1','R2','R3','R4']].to_csv(tmp_save_path + bait +"_EB_data.csv", index=False)
             r_script_path = r_path
             input_filename = tmp_save_path + bait +"_EB_data.csv"
             subprocess.run(["Rscript", r_script_path, input_filename, tmp_save_path + bait +'_results.csv'],check=True)
-            EB_data = EB_data.merge(pd.read_csv(tmp_save_path + bait +'_results.csv').loc[:,['Genes','pvalue','FDR']].rename(columns={'pvalue': bait +'_p_value','FDR': bait + '_p_value_adjusted'}),on='Genes', how='outer').merge(df_EB_data.loc[:,['Genes',bait + '_vs_GFP_log2FC', bait +'_vs_GFP_min_log2FC']],on='Genes',how='outer')
+            EB_data = EB_data.merge(pd.read_csv(tmp_save_path + bait +'_results.csv').loc[:,['Genes','pvalue','FDR']].rename(columns={'pvalue': bait +'_p_value','FDR': bait + '_p_value_adjusted'}),on='Genes', how='outer').merge(df_EB_data.loc[:,['Genes',bait + f'_vs_{control_name}_log2FC', bait +f'_vs_{control_name}_min_log2FC']],on='Genes',how='outer')
         mapping_dict = {str(k).split('\\')[-1].split('.')[0]: v for k, v in column_dict.items()}
         report_data['Run'] = report_data['Run'].replace(mapping_dict)
         final = get_peptide_count(report_data,EB_data)
@@ -423,23 +424,24 @@ def show_results_cond_comp(contents,filename,n_clicks, median_filter, allow_nas,
     else:
         column_dict = dict(zip(annotation_data.iloc[:,0], annotation_data.iloc[:,1]))
         data = raw_data.rename(columns=column_dict)
-        GFP_columns = data.columns[data.columns.isin(annotation_data[annotation_data['Control']==True]['Runs'].tolist())].tolist()
+        control_name_list = data.columns[data.columns.isin(annotation_data[annotation_data['Control']==True]['Runs'].tolist())].tolist()
+        control_name = control_name_list[0].split('_')[0]
         filtered_baits = [item for item in data.columns if any(bait in item for bait in baits_value)]
-        selected_data = data.loc[:,['Genes'] + filtered_baits + GFP_columns]
+        selected_data = data.loc[:,['Genes'] + filtered_baits + control_name_list]
         if median_filter == 0:
-            dataframe = get_final_data(selected_data,GFP_columns,'OST',filter_on=False)
+            dataframe = get_final_data(selected_data,control_name_list,'OST',filter_on=False)
         else:
-            dataframe = get_final_data(selected_data,GFP_columns,'OST',median_filter_threshold = 4 - allow_nas, median_filter_cutoff = median_filter/100,allow_nas=allow_nas,filter_on=True)
+            dataframe = get_final_data(selected_data,control_name_list,'OST',median_filter_threshold = 4 - allow_nas, median_filter_cutoff = median_filter/100,allow_nas=allow_nas,filter_on=True)
         EB_data = dataframe.iloc[:,0:1]
         for bait in baits_value:
-            df_split = dataframe[bait + '_vs_GFP_ratios'].apply(pd.Series)
+            df_split = dataframe[bait + f'_vs_{control_name}_ratios'].apply(pd.Series)
             df_split.columns = ['R1','R2','R3','R4']
             df_EB_data = pd.concat([dataframe, df_split], axis=1)
             df_EB_data.loc[:,['Genes','R1','R2','R3','R4']].to_csv(tmp_save_path + bait +"_EB_data.csv", index=False)
             r_script_path = r_path
             input_filename = tmp_save_path + bait +"_EB_data.csv"
             subprocess.run(["Rscript", r_script_path, input_filename, tmp_save_path + bait +'_results.csv'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            EB_data = EB_data.merge(pd.read_csv(tmp_save_path + bait +'_results.csv').loc[:,['Genes','pvalue','FDR']].rename(columns={'pvalue': bait +'_p_value','FDR': bait + '_p_value_adjusted'}),on='Genes', how='outer').merge(df_EB_data.loc[:,['Genes',bait + '_vs_GFP_log2FC', bait +'_vs_GFP_min_log2FC']],on='Genes',how='outer')
+            EB_data = EB_data.merge(pd.read_csv(tmp_save_path + bait +'_results.csv').loc[:,['Genes','pvalue','FDR']].rename(columns={'pvalue': bait +'_p_value','FDR': bait + '_p_value_adjusted'}),on='Genes', how='outer').merge(df_EB_data.loc[:,['Genes',bait + f'_vs_{control_name}_log2FC', bait +f'_vs_{control_name}_min_log2FC']],on='Genes',how='outer')
         mapping_dict = {str(key).split('\\')[-1].split('.')[0]: value
         for key, value in column_dict.items()}
         report_data['Run'] = report_data['Run'].replace(mapping_dict)
@@ -448,10 +450,10 @@ def show_results_cond_comp(contents,filename,n_clicks, median_filter, allow_nas,
         bait1 = baits_value[0]
         bait2 = baits_value[1]
         
-        bait1_low_interactors = filter_peptide(final_baits[(final_baits[bait1 + '_p_value_adjusted'] < low_adjpval) & (final_baits[bait1 +'_vs_GFP_log2FC'] > low_log2FC)], [],
-                                ['GFP_count', f'{bait1}_count'], f'{bait1}_count', 0, 0,filter_all=True,white_list=[bait_name])['Genes'].tolist()
-        bait2_low_interactors = filter_peptide(final_baits[(final_baits[bait2 + '_p_value_adjusted'] < low_adjpval) & (final_baits[bait2 +'_vs_GFP_log2FC'] > low_log2FC)], [],
-                                ['GFP_count', f'{bait2}_count'], f'{bait2}_count', 0, 0,filter_all=True,white_list=[bait_name])['Genes'].tolist()
+        bait1_low_interactors = filter_peptide(final_baits[(final_baits[bait1 + '_p_value_adjusted'] < low_adjpval) & (final_baits[bait1 +f'_vs_{control_name}_log2FC'] > low_log2FC)], [],
+                                [f'{control_name}_count', f'{bait1}_count'], f'{bait1}_count', 0, 0,filter_all=True,white_list=[bait_name])['Genes'].tolist()
+        bait2_low_interactors = filter_peptide(final_baits[(final_baits[bait2 + '_p_value_adjusted'] < low_adjpval) & (final_baits[bait2 +f'_vs_{control_name}_log2FC'] > low_log2FC)], [],
+                                [f'{control_name}_count', f'{bait2}_count'], f'{bait2}_count', 0, 0,filter_all=True,white_list=[bait_name])['Genes'].tolist()
         
         if comparison_index == 1:
             comparison = f'{bait1}_vs_{bait2}'
@@ -532,7 +534,7 @@ def filter_peptide(data,filter_gene_list,column_names,bait,peptide_threshold,rat
     filtered_genes_data = df[df['Genes'].isin(filter_gene_list + find_KRT_RPL_RPS(df['Genes'].tolist()))]
     bait_name = bait.split('_')[0]
     if filter_all == False:
-        low_confidence = df[(df[bait_name + '_p_value_adjusted'] > lower_bound[0]) | (df[bait_name + '_vs_GFP_log2FC'] < lower_bound[1])]
+        low_confidence = df[(df[bait_name + '_p_value_adjusted'] > lower_bound[0]) | (df[bait_name + '_vs_control_log2FC'] < lower_bound[1])]
         filter_data = pd.concat([filtered_genes_data,low_confidence])
         filter_data = filter_data.drop_duplicates(subset=['Genes'])
     else:
@@ -570,7 +572,7 @@ def get_bait(elements):
         baits.add(element.split('_')[0])
     return list(baits)
 
-def calculate_t_gfp(row,bait_name,control_name,colnames,data,min_dict,scaling_factors,method = 'DFH',allow_nas=1):
+def calculate_t_control(row,bait_name,control_name,colnames,data,min_dict,scaling_factors,method = 'DFH',allow_nas=1):
     df = data.copy()
     values = {}
     ratios = []
@@ -704,11 +706,11 @@ def get_final_data(data,control_name_list,stats_method,median_filter_threshold =
     control_name = control_name_list[0].split('_')[0]
     baits = get_bait(df.columns[~df.columns.isin(['Genes','Protein'] + control_name_list)].to_list())
     baits_Nas = [elem + '_Nas' for elem in baits]
-    baits_vs_GFP_t_score = [elem + '_vs_' + control_name +'_t_score' for elem in baits]
+    baits_vs_control_t_score = [elem + '_vs_' + control_name +'_t_score' for elem in baits]
     baits_p_value = [elem + '_p_value' for elem in baits]
-    baits_vs_GFP_log2FC = [elem + '_vs_'+ control_name +'_log2FC' for elem in baits]
-    baits_vs_GFP_min_log2FC = [elem + '_vs_'+ control_name +'_min_log2FC' for elem in baits]
-    baits_vs_GFP_ratios = [elem + '_vs_'+ control_name +'_ratios' for elem in baits]
+    baits_vs_control_log2FC = [elem + '_vs_'+ control_name +'_log2FC' for elem in baits]
+    baits_vs_control_min_log2FC = [elem + '_vs_'+ control_name +'_min_log2FC' for elem in baits]
+    baits_vs_control_ratios = [elem + '_vs_'+ control_name +'_ratios' for elem in baits]
     df[control_name + '_Nas'] = df[df.columns[df.columns.str.contains(control_name)].tolist()].isna().sum(axis=1)
     for i in range(len(baits)):
         scaling_factors = find_scaling_factor(data,baits[i],control_name)
@@ -720,9 +722,9 @@ def get_final_data(data,control_name_list,stats_method,median_filter_threshold =
         else:
             pass
         df[baits_Nas[i]] = df[df.columns[df.columns.str.contains(baits[i])].tolist()].isna().sum(axis=1)
-        df[[baits_vs_GFP_t_score[i],baits_p_value[i],
-            baits_vs_GFP_log2FC[i],baits_vs_GFP_min_log2FC[i],
-            baits_vs_GFP_ratios[i]]] = df.apply(lambda row: calculate_t_gfp(row,baits[i],control_name,df.columns[df.columns.str.contains(str(baits[i])+'|' + control_name)].tolist(),
+        df[[baits_vs_control_t_score[i],baits_p_value[i],
+            baits_vs_control_log2FC[i],baits_vs_control_min_log2FC[i],
+            baits_vs_control_ratios[i]]] = df.apply(lambda row: calculate_t_control(row,baits[i],control_name,df.columns[df.columns.str.contains(str(baits[i])+'|' + control_name)].tolist(),
                                                                                         df,min_dict,scaling_factors=scaling_factors, method =stats_method, allow_nas = allow_nas), 
                                                                                         axis=1,result_type='expand')
     return df
@@ -1173,14 +1175,14 @@ def volcano(file_name, data, UniProt_ID,p_value_col_name,adj_p_value_col_name, l
 def condition_comparison(df, bait1, bait2, bait_annotation,bait1_interactomes,bait2_interactomes,peptide_data,tmp_save_path,r_path,fdr_correction=True,
                          home_path= os.path.join(os.path.dirname(__file__), "Results/")):
     data = df[df.columns[df.columns.str.contains(f'{bait1}_R|{bait2}_R|Genes')]]
-    data = data.rename(columns={f'{bait2}_R1': 'GFP_R1',
-                                f'{bait2}_R2': 'GFP_R2',
-                                f'{bait2}_R3': 'GFP_R3',
-                                f'{bait2}_R4': 'GFP_R4'})
-    baits = [bait1,'GFP']
+    data = data.rename(columns={f'{bait2}_R1': 'control_R1',
+                                f'{bait2}_R2': 'control_R2',
+                                f'{bait2}_R3': 'control_R3',
+                                f'{bait2}_R4': 'control_R4'})
+    baits = [bait1,'control']
     scaling_factors = {}
     cond1_columns = [col for col in data.columns if bait1 in col]
-    cond2_columns = [col for col in data.columns if 'GFP' in col]
+    cond2_columns = [col for col in data.columns if 'control' in col]
     for cond1 in cond1_columns:
         for cond2 in cond2_columns:
             ratio_column_name = f"{cond1}:{cond2}"
@@ -1188,7 +1190,7 @@ def condition_comparison(df, bait1, bait2, bait_annotation,bait1_interactomes,ba
     row = data[data['Genes'] == bait_annotation].iloc[0]
     #data.iloc[:,1:] = np.log2(data.iloc[:,1:])
     for column in data.columns[1:]:
-        data[column] = data[column]/row[column] * row['GFP_R1']
+        data[column] = data[column]/row[column] * row['control_R1']
     min_dict = data.iloc[:,1:].min().to_dict()
     for bait in baits:
         column_names = data.columns[data.columns.str.contains(bait)].tolist()
@@ -1197,9 +1199,9 @@ def condition_comparison(df, bait1, bait2, bait_annotation,bait1_interactomes,ba
         data[baits_Nas[i]] = data[data.columns[data.columns.str.contains(baits[i])].tolist()].isna().sum(axis=1)
     data[[f'{bait1}_t_score',f'{bait1}_p_value',
         f'{bait1}_MED_log2FC',f'{bait1}_MIN_log2FC',
-        'ratios']] = data.apply(lambda row: calculate_t_dynamic(row,f'{bait1}','GFP',
+        'ratios']] = data.apply(lambda row: calculate_t_dynamic(row,f'{bait1}','control',
                                                                     [f'{bait1}_R1', f'{bait1}_R2',f'{bait1}_R3', f'{bait1}_R4',
-                                                                    'GFP_R1', 'GFP_R2', 'GFP_R3','GFP_R4'],data,scaling_factors), axis=1,result_type='expand')
+                                                                    'control_R1', 'control_R2', 'control_R3','control_R4'],data,scaling_factors), axis=1,result_type='expand')
     df_split = data['ratios'].apply(pd.Series)
     df_split.columns = ['R1','R2','R3','R4']
     df_EB_data = pd.concat([data, df_split], axis=1)
