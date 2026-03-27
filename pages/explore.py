@@ -145,6 +145,28 @@ layout = [
                 ], className='g-3 mb-4'),
         dbc.Row([
                     dbc.Col(dbc.Card([
+                        dbc.CardHeader("Overall Protein Measurement Coverage Summary"),
+                        dbc.CardBody([
+                            html.Div(
+                                "Please upload report.unique_genes_matrix.tsv for coverage summary",
+                                id='bait-coverage-message',
+                                style={'fontSize': '14px', 'color': '#666', 'fontWeight': '500', 'marginBottom': '10px'}
+                            ),
+                            dbc.Row(
+                                id='bait-coverage-plots-row',
+                                style={'display': 'none'},
+                                children=[
+                                    dbc.Col(
+                                        dcc.Graph(id='bait-coverage-plot', style={'height': '500px', 'width': '100%'}, config={'responsive': True}),
+                                        width=12
+                                    )
+                                ]
+                            )
+                        ])
+                    ]), width=12),
+                ], className='g-3 mb-4'),
+        dbc.Row([
+                    dbc.Col(dbc.Card([
                         dbc.CardHeader("Dimensionality Reduction Method"),
                         dbc.CardBody([
                             html.Label("Select Method:", style={'fontWeight': 'bold', 'marginBottom': '10px'}),
@@ -485,7 +507,7 @@ def update_overall_intensity_boxplot(contents, filenames):
             y='Log10Intensity',
             color='BaitProtein',
             points=False,
-            title='Intensities of Each Run (log10 Transformed)'
+            title=''
         )
         fig.update_layout(
             template='plotly_white',
@@ -500,6 +522,169 @@ def update_overall_intensity_boxplot(contents, filenames):
         fig = go.Figure()
         fig.update_layout(template='plotly_white', margin=dict(l=30, r=20, t=40, b=30))
         return fig, f"Error parsing matrix file: {str(e)}", hidden_style
+
+
+@callback(
+    [
+        Output('bait-coverage-plot', 'figure'),
+        Output('bait-coverage-message', 'children'),
+        Output('bait-coverage-plots-row', 'style')
+    ],
+    Input('upload-data', 'contents'),
+    State('upload-data', 'filename')
+)
+def update_bait_coverage_summary(contents, filenames):
+    hidden_style = {'display': 'none'}
+    shown_style = {'display': 'flex'}
+    empty_fig = go.Figure()
+    empty_fig.update_layout(template='plotly_white', margin=dict(l=30, r=20, t=40, b=30))
+
+    if contents is None or filenames is None:
+        return empty_fig, "Please upload report.unique_genes_matrix.tsv for coverage summary", hidden_style
+
+    if isinstance(contents, str):
+        contents = [contents]
+        filenames = [filenames]
+
+    matrix_content = None
+    annotation_content = None
+    annotation_filename = None
+    for c, n in zip(contents, filenames):
+        name = str(n).lower()
+        if 'report.unique_genes_matrix.tsv' in name:
+            matrix_content = c
+        elif 'annotation' in name:
+            annotation_content = c
+            annotation_filename = str(n)
+
+    if matrix_content is None:
+        return empty_fig, "Please upload report.unique_genes_matrix.tsv for coverage summary", hidden_style
+
+    try:
+        _, matrix_content_string = matrix_content.split(',')
+        matrix_decoded = base64.b64decode(matrix_content_string)
+        df_matrix = pd.read_csv(io.StringIO(matrix_decoded.decode('utf-8')), sep='\t', index_col=0)
+
+        # Preserve missingness for coverage calculations.
+        df_numeric = df_matrix.apply(pd.to_numeric, errors='coerce')
+
+        # Normalize matrix column labels.
+        normalized_cols = pd.Index(df_numeric.columns.astype(str).str.split('\\').str[-1].str.replace('\\', '', regex=False).str.strip())
+
+        # Prefer annotation Runs labels when available.
+        run_labels = normalized_cols.copy()
+        if annotation_content is not None and annotation_filename is not None:
+            try:
+                _, ann_content_string = annotation_content.split(',')
+                ann_decoded = base64.b64decode(ann_content_string)
+
+                if annotation_filename.lower().endswith('.csv'):
+                    ann_df = pd.read_csv(io.StringIO(ann_decoded.decode('utf-8')))
+                elif annotation_filename.lower().endswith('.tsv') or annotation_filename.lower().endswith('.txt'):
+                    ann_df = pd.read_csv(io.StringIO(ann_decoded.decode('utf-8')), sep='\t')
+                elif annotation_filename.lower().endswith('.xlsx') or annotation_filename.lower().endswith('.xls'):
+                    ann_df = pd.read_excel(io.BytesIO(ann_decoded))
+                else:
+                    ann_df = None
+
+                if ann_df is not None and 'Runs' in ann_df.columns:
+                    sample_col = None
+                    for col in ann_df.columns:
+                        if col == 'Runs':
+                            continue
+                        ann_keys = ann_df[col].astype(str).str.split('\\').str[-1].str.replace('\\', '', regex=False).str.strip()
+                        if ann_keys.isin(normalized_cols).any():
+                            sample_col = col
+                            break
+
+                    if sample_col is None:
+                        sample_col = ann_df.columns[0]
+
+                    ann_key = ann_df[sample_col].astype(str).str.split('\\').str[-1].str.replace('\\', '', regex=False).str.strip()
+                    ann_map = dict(zip(ann_key, ann_df['Runs'].astype(str)))
+                    run_labels = pd.Index([ann_map.get(c, c) for c in normalized_cols])
+            except Exception:
+                pass
+
+        # Infer bait and replicate max from Runs labels.
+        col_to_bait = run_labels.str.split('_').str[0]
+        replicate_nums = pd.to_numeric(run_labels.str.extract(r'_R(\d+)\s*$')[0], errors='coerce')
+        if replicate_nums.notna().any():
+            max_reps = int(replicate_nums.max())
+        else:
+            # Fallback when _R suffix is absent: use maximum observed runs per bait.
+            max_reps = int(col_to_bait.value_counts().max()) if len(col_to_bait) > 0 else 1
+        max_reps = max(1, max_reps)
+
+        summary_rows = []
+        for bait in sorted(pd.unique(col_to_bait)):
+            bait_cols = df_numeric.columns[col_to_bait == bait]
+            if len(bait_cols) == 0:
+                continue
+
+            # Treat only positive numeric values as measured.
+            # In many DIA-NN matrices, 0 indicates missing/undetected.
+            measured_counts = df_numeric[bait_cols].gt(0).sum(axis=1)
+            measured_counts_capped = measured_counts.clip(upper=max_reps)
+
+            row = {
+                'BaitProtein': bait,
+                'RunsInBait': int(len(bait_cols)),
+                'TotalProteins': int(df_numeric.shape[0]),
+                'NoMeasurements': int((measured_counts_capped == 0).sum())
+            }
+            for k in range(max_reps, 0, -1):
+                row[f'Meas{k}'] = int((measured_counts_capped == k).sum())
+            summary_rows.append(row)
+
+        if not summary_rows:
+            return empty_fig, "No bait groups were found in report.unique_genes_matrix.tsv", hidden_style
+
+        summary_df = pd.DataFrame(summary_rows)
+        metric_map = {f'Meas{k}': f'{k} measurements' for k in range(max_reps, 0, -1)}
+        metric_map['NoMeasurements'] = '0 measurements'
+
+        abs_df = summary_df.melt(
+            id_vars=['BaitProtein'],
+            value_vars=list(metric_map.keys()),
+            var_name='Metric',
+            value_name='ProteinCount'
+        )
+        abs_df['Metric'] = abs_df['Metric'].map(metric_map)
+
+        pct_df = abs_df.merge(summary_df[['BaitProtein', 'TotalProteins']], on='BaitProtein', how='left')
+        pct_df['Percent'] = np.where(
+            pct_df['TotalProteins'] > 0,
+            (pct_df['ProteinCount'] / pct_df['TotalProteins']) * 100,
+            0
+        )
+
+        combined_fig = px.bar(
+            pct_df,
+            x='BaitProtein',
+            y='ProteinCount',
+            color='Metric',
+            barmode='group',
+            custom_data=['Percent'],
+            title=''
+        )
+
+        combined_fig.update_traces(
+            hovertemplate='Bait: %{x}<br>Category: %{fullData.name}<br>Count: %{y:.0f}<br>Percent: %{customdata[0]:.1f}%<extra></extra>'
+        )
+
+        combined_fig.update_layout(
+            template='plotly_white',
+            xaxis_title='Bait Protein',
+            yaxis_title='Protein Count',
+            legend_title='Coverage Category',
+            margin=dict(l=40, r=20, t=60, b=90),
+            xaxis_tickangle=-20
+        )
+
+        return combined_fig, "", shown_style
+    except Exception as e:
+        return empty_fig, f"Error computing bait coverage summary: {str(e)}", hidden_style
 
 
 @callback(
