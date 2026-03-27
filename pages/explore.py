@@ -75,7 +75,7 @@ layout = [
             ])
         ])])]),
     html.Div(className='container', children=[
-        dbc.Row([dbc.Row([
+        dbc.Row([
                     # Upload Data Card
                     dbc.Col(dbc.Card([
                         dbc.CardHeader("Upload Data"),
@@ -84,7 +84,7 @@ layout = [
                                     id='upload-data',
                                     children=html.Div([
                                         "Please upload the DIA-NN Results:\n"
-                                        "1. Report.tsv\n"
+                                        "1. report.stats.tsv\n"
                                         "2. report.unique_genes_matrix.tsv\n"
                                         "3. Annotation.csv\n"
                                         "Drag and Drop or ",
@@ -105,22 +105,44 @@ layout = [
                         ])
                     ]), width=4),
 
-                    # Sample Configuration Table
+                    # Overall intensity box plot
                     dbc.Col(dbc.Card([
-                        dbc.CardHeader("Annotation Table"),
+                        dbc.CardHeader("Overall Intensity Distribution (Log10 Tranformed)"),
                         dbc.CardBody([
-                            dash_table.DataTable(
-                                id='sample-config-table',
-                                columns=[],
-                                data=[],
-                                editable=True,
-                                style_cell={'textAlign': 'left', 'padding': '10px', 'fontSize': '12px'},
-                                style_header={'fontWeight': 'bold', 'backgroundColor': '#f8f9fa', 'borderBottom': '2px solid #dee2e6'},
-                                style_table={'maxHeight': '400px', 'overflowY': 'auto'}
+                            html.Div(
+                                "Please upload report.unique_genes_matrix.tsv for visualization",
+                                id='overall-intensity-message',
+                                style={'fontSize': '14px', 'color': '#666', 'fontWeight': '500', 'marginBottom': '10px'}
+                            ),
+                            dcc.Graph(
+                                id='overall-intensity-boxplot',
+                                style={'height': '420px', 'width': '100%', 'display': 'none'},
+                                config={'responsive': True}
                             )
                         ])
                     ]), width=8),
-                ], className='mb-4')]),
+                ], className='g-3 mb-4'),
+        dbc.Row([
+                    # report.stats.tsv Summary
+                    dbc.Col(dbc.Card([
+                        dbc.CardHeader("Report Stats Overview"),
+                        dbc.CardBody([
+                            html.Div(
+                                "Please upload report.stats.tsv for visualization",
+                                id='report-stats-message',
+                                style={'fontSize': '14px', 'color': '#666', 'fontWeight': '500', 'marginBottom': '10px'}
+                            ),
+                            dbc.Row(
+                                id='report-stats-plots-row',
+                                style={'display': 'none'},
+                                children=[
+                                    dbc.Col(dcc.Graph(id='precursors_bar_plot', style={'height': '500px', 'width': '100%'}, config={'responsive': True}), width=12),
+                                    dbc.Col(dcc.Graph(id='proteins_bar_plot', style={'height': '500px', 'width': '100%'}, config={'responsive': True}), width=12),
+                                ]
+                            )
+                        ], style={'overflow': 'hidden'})
+                    ]), width=12),
+                ], className='g-3 mb-4'),
         dbc.Row([
                     dbc.Col(dbc.Card([
                         dbc.CardHeader("Dimensionality Reduction Method"),
@@ -154,11 +176,21 @@ layout = [
                             dcc.Graph(
                                 id="pca_plot",
                                 style={'height': '520px', 'width': '100%'},
-                                config={'responsive': True}
+                                config={
+                                    'responsive': True,
+                                    'displaylogo': False,
+                                    'toImageButtonOptions': {
+                                        'format': 'png',
+                                        'filename': 'dimensionality_reduction',
+                                        'height': 1800,
+                                        'width': 2400,
+                                        'scale': 2
+                                    }
+                                }
                             )
                         ])
                     ]), width=8),
-                ], className='mb-4')
+                ], className='g-3 mb-4')
     ])
 ]
 
@@ -168,7 +200,7 @@ def parse_contents(contents, filename):
     try:
         if 'report.unique_genes_matrix.tsv' in filename :
             message = 'Unique Genes Matrix File Uploaded'
-        elif 'report.tsv' in filename:
+        elif 'report.stats.tsv' in filename:
             message = 'Report File Uploaded'
         elif 'Annotation.csv' in filename or 'annotation.csv' in filename:
             message = 'Annotation File Uploaded'
@@ -188,37 +220,286 @@ def parse_contents(contents, filename):
 def checkbox_table(contents, filename):
     if contents is None:
         return html.Div("No file uploaded or no columns found.")
-    elif 'Annotation' in filename or 'annotation' in filename:
+    elif filename.lower() == 'report.stats.tsv' or 'report.stats.tsv' in filename.lower():
         try:
             content_type, content_string = contents.split(',')
             decoded = base64.b64decode(content_string)
-            if filename.endswith('.xls') or filename.endswith('.xlsx'):
-                df = pd.read_excel(io.BytesIO(decoded))
-            elif filename.endswith('.csv'):
-                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
-            elif filename.endswith('.tsv') or filename.endswith('.txt'):
-                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t')
-            else:
-                return html.Div("Unsupported file type.")
-            return ITable(id="my_dataframe", df=df)
+            report_df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t')
+            return dash_table.DataTable(
+                columns=[{'name': col, 'id': col} for col in report_df.columns],
+                data=report_df.head(500).to_dict('records'),
+                page_size=15,
+                sort_action='native',
+                filter_action='native',
+                style_cell={'textAlign': 'left', 'padding': '8px', 'fontSize': '12px', 'maxWidth': '220px', 'whiteSpace': 'normal'},
+                style_header={'fontWeight': 'bold', 'backgroundColor': '#f8f9fa'},
+                style_table={'overflowX': 'auto'}
+            )
         except Exception as e:
             return html.Div(f"Error parsing file: {str(e)}")
 
+    return html.Div("Please upload report.stats.tsv to preview the report file.", style={'color': '#666'})
+
 @callback(
-        Output('processed_table', 'children'),
+    [
+        Output('precursors_bar_plot', 'figure'),
+        Output('proteins_bar_plot', 'figure'),
+        Output('report-stats-message', 'children'),
+        Output('report-stats-plots-row', 'style')
+    ],
         Input('upload-data', 'contents'),
         State('upload-data', 'filename')
         )
 
-def update_output(contents, filenames):
-    if contents is not None:
-        if isinstance(contents, str):
-            contents = [contents]
-            filenames = [filenames]
-        children_upload_data = [checkbox_table(c, n) for c, n in zip(contents, filenames)]
-        return children_upload_data
-    else:
-        return None
+def update_report_stats_plots(contents, filenames):
+    empty_prec = go.Figure()
+    empty_prot = go.Figure()
+
+    if contents is None or filenames is None:
+        return empty_prec, empty_prot, "Please upload report.stats.tsv for visualization", {'display': 'none'}
+
+    if isinstance(contents, str):
+        contents = [contents]
+        filenames = [filenames]
+
+    report_content = None
+    annotation_content = None
+    annotation_filename = None
+
+    for c, n in zip(contents, filenames):
+        name = str(n).lower()
+        if name == 'report.stats.tsv' or 'report.stats.tsv' in name:
+            report_content = c
+        elif 'annotation' in name:
+            annotation_content = c
+            annotation_filename = str(n)
+
+    if report_content is None:
+        return (
+            empty_prec,
+            empty_prot,
+            "Please upload report.stats.tsv for visualization",
+            {'display': 'none'}
+        )
+
+    try:
+        _, report_content_string = report_content.split(',')
+        report_decoded = base64.b64decode(report_content_string)
+        report_df = pd.read_csv(io.StringIO(report_decoded.decode('utf-8')), sep='\t')
+
+        required_cols = ['Precursors.Identified', 'Proteins.Identified']
+        missing = [c for c in required_cols if c not in report_df.columns]
+        if missing:
+            msg = f"Missing columns in report.stats.tsv: {', '.join(missing)}"
+            return empty_prec, empty_prot, msg, {'display': 'none'}
+
+        # Determine a row label column in report.stats.tsv
+        report_label_col = None
+        for col in ['Run', 'Runs', 'File.Name', 'FileName', 'Name']:
+            if col in report_df.columns:
+                report_label_col = col
+                break
+        if report_label_col is None:
+            report_label_col = report_df.columns[0]
+
+        plot_df = report_df[[report_label_col, 'Precursors.Identified', 'Proteins.Identified']].copy()
+
+        def _norm(v):
+            s = str(v).strip()
+            s = s.split('\\')[-1]
+            return s
+
+        plot_df['label_key'] = plot_df[report_label_col].astype(str).map(_norm)
+        plot_df['Runs'] = plot_df['label_key']
+
+        # If annotation is uploaded, map labels to annotation Runs
+        if annotation_content is not None and annotation_filename is not None:
+            try:
+                _, ann_content_string = annotation_content.split(',')
+                ann_decoded = base64.b64decode(ann_content_string)
+                if annotation_filename.lower().endswith('.csv'):
+                    ann_df = pd.read_csv(io.StringIO(ann_decoded.decode('utf-8')))
+                elif annotation_filename.lower().endswith('.tsv') or annotation_filename.lower().endswith('.txt'):
+                    ann_df = pd.read_csv(io.StringIO(ann_decoded.decode('utf-8')), sep='\t')
+                elif annotation_filename.lower().endswith('.xlsx') or annotation_filename.lower().endswith('.xls'):
+                    ann_df = pd.read_excel(io.BytesIO(ann_decoded))
+                else:
+                    ann_df = None
+
+                if ann_df is not None and 'Runs' in ann_df.columns:
+                    sample_col = None
+                    for col in ann_df.columns:
+                        if col == 'Runs':
+                            continue
+                        ann_keys = ann_df[col].astype(str).map(_norm)
+                        if ann_keys.isin(plot_df['label_key']).any():
+                            sample_col = col
+                            break
+
+                    if sample_col is None:
+                        sample_col = ann_df.columns[0]
+
+                    ann_map = dict(zip(ann_df[sample_col].astype(str).map(_norm), ann_df['Runs'].astype(str)))
+                    plot_df['Runs'] = plot_df['label_key'].map(ann_map).fillna(plot_df['Runs'])
+            except Exception:
+                pass
+
+                # Clean x-axis labels for bar plots.
+                plot_df['Runs'] = plot_df['Runs'].astype(str).str.replace('\\', '', regex=False).str.strip()
+
+        plot_df['Precursors.Identified'] = pd.to_numeric(plot_df['Precursors.Identified'], errors='coerce').fillna(0)
+        plot_df['Proteins.Identified'] = pd.to_numeric(plot_df['Proteins.Identified'], errors='coerce').fillna(0)
+
+        prec_fig = px.bar(
+            plot_df,
+            x='Runs',
+            y='Precursors.Identified',
+            title='Precursors Identified by Runs',
+            text='Precursors.Identified',
+            color_discrete_sequence=['#2563eb']
+        )
+        prot_fig = px.bar(
+            plot_df,
+            x='Runs',
+            y='Proteins.Identified',
+            title='Proteins Identified by Runs',
+            text='Proteins.Identified',
+            color_discrete_sequence=['#f97316']
+        )
+
+        for fig in [prec_fig, prot_fig]:
+            fig.update_traces(
+                texttemplate='%{text:.0f}',
+                textposition='outside',
+                hovertemplate='%{x}<br>%{y:.0f}<extra></extra>'
+            )
+            fig.update_layout(
+                template='plotly_white',
+                xaxis_title='Runs',
+                yaxis_title='Count',
+                margin=dict(l=40, r=10, t=60, b=80),
+                xaxis_tickangle=-30,
+                autosize=True
+            )
+
+        return prec_fig, prot_fig, "", {'display': 'flex'}
+    except Exception as e:
+        msg = f"Error parsing report.stats.tsv: {str(e)}"
+        return empty_prec, empty_prot, msg, {'display': 'none'}
+
+
+@callback(
+    [Output('overall-intensity-boxplot', 'figure'), Output('overall-intensity-message', 'children'), Output('overall-intensity-boxplot', 'style')],
+    Input('upload-data', 'contents'),
+    State('upload-data', 'filename')
+)
+def update_overall_intensity_boxplot(contents, filenames):
+    empty_fig = go.Figure()
+    empty_fig.update_layout(template='plotly_white', margin=dict(l=30, r=20, t=40, b=30))
+    hidden_style = {'height': '420px', 'width': '100%', 'display': 'none'}
+    shown_style = {'height': '420px', 'width': '100%', 'display': 'block'}
+
+    if contents is None or filenames is None:
+        return empty_fig, "Please upload report.unique_genes_matrix.tsv for visualization", hidden_style
+
+    if isinstance(contents, str):
+        contents = [contents]
+        filenames = [filenames]
+
+    matrix_content = None
+    annotation_content = None
+    annotation_filename = None
+
+    for c, n in zip(contents, filenames):
+        name = str(n).lower()
+        if 'report.unique_genes_matrix.tsv' in name:
+            matrix_content = c
+        elif 'annotation' in name:
+            annotation_content = c
+            annotation_filename = str(n)
+
+    if matrix_content is None:
+        return empty_fig, "Please upload report.unique_genes_matrix.tsv for visualization", hidden_style
+
+    try:
+        _, matrix_content_string = matrix_content.split(',')
+        matrix_decoded = base64.b64decode(matrix_content_string)
+        df_matrix = pd.read_csv(io.StringIO(matrix_decoded.decode('utf-8')), sep='\t', index_col=0)
+
+        # Keep only numeric columns and reshape to long form
+        df_numeric = df_matrix.apply(pd.to_numeric, errors='coerce')
+        long_df = df_numeric.melt(var_name='Run', value_name='Intensity').dropna(subset=['Intensity'])
+
+        if long_df.empty:
+            fig = go.Figure()
+            fig.update_layout(template='plotly_white', margin=dict(l=30, r=20, t=40, b=30))
+            return fig, "No numeric intensity values found in report.unique_genes_matrix.tsv", hidden_style
+
+        # log10 transform with pseudocount
+        long_df['Log10Intensity'] = np.log10(long_df['Intensity'].clip(lower=0) + 1)
+
+        # Clean run labels
+        long_df['Run'] = long_df['Run'].astype(str).str.split('\\').str[-1].str.replace('\\', '', regex=False).str.strip()
+
+        # If annotation exists, map run labels to annotation Runs values
+        if annotation_content is not None and annotation_filename is not None:
+            try:
+                _, ann_content_string = annotation_content.split(',')
+                ann_decoded = base64.b64decode(ann_content_string)
+
+                if annotation_filename.lower().endswith('.csv'):
+                    ann_df = pd.read_csv(io.StringIO(ann_decoded.decode('utf-8')))
+                elif annotation_filename.lower().endswith('.tsv') or annotation_filename.lower().endswith('.txt'):
+                    ann_df = pd.read_csv(io.StringIO(ann_decoded.decode('utf-8')), sep='\t')
+                elif annotation_filename.lower().endswith('.xlsx') or annotation_filename.lower().endswith('.xls'):
+                    ann_df = pd.read_excel(io.BytesIO(ann_decoded))
+                else:
+                    ann_df = None
+
+                if ann_df is not None and 'Runs' in ann_df.columns:
+                    def _norm(v):
+                        return str(v).strip().split('\\')[-1]
+
+                    sample_col = None
+                    run_keys = pd.Series(long_df['Run'].unique())
+                    for col in ann_df.columns:
+                        if col == 'Runs':
+                            continue
+                        if ann_df[col].astype(str).map(_norm).isin(run_keys).any():
+                            sample_col = col
+                            break
+
+                    if sample_col is None:
+                        sample_col = ann_df.columns[0]
+
+                    ann_map = dict(zip(ann_df[sample_col].astype(str).map(_norm), ann_df['Runs'].astype(str)))
+                    long_df['Run'] = long_df['Run'].map(ann_map).fillna(long_df['Run'])
+            except Exception:
+                pass
+
+        long_df['BaitProtein'] = long_df['Run'].astype(str).str.split('_').str[0]
+
+        fig = px.box(
+            long_df,
+            x='Run',
+            y='Log10Intensity',
+            color='BaitProtein',
+            points=False,
+            title='Intensities of Each Run (log10 Transformed)'
+        )
+        fig.update_layout(
+            template='plotly_white',
+            xaxis_title='Run',
+            yaxis_title='log10(Intensity + 1)',
+            legend_title='Bait Protein',
+            margin=dict(l=40, r=20, t=60, b=90),
+            xaxis_tickangle=-30
+        )
+        return fig, "", shown_style
+    except Exception as e:
+        fig = go.Figure()
+        fig.update_layout(template='plotly_white', margin=dict(l=30, r=20, t=40, b=30))
+        return fig, f"Error parsing matrix file: {str(e)}", hidden_style
 
 
 @callback(
@@ -404,55 +685,3 @@ def update_dimred_plot(n_clicks, contents, filenames, method):
         return go.Figure().add_annotation(text=f"Error: {str(e)}")
 
 
-@callback(
-        [Output('sample-config-table', 'columns'), Output('sample-config-table', 'data')],
-        Input('upload-data', 'contents'),
-        State('upload-data', 'filename')
-        )
-
-def update_sample_config_table(contents, filenames):
-    if contents is None or filenames is None:
-        return [], []
-    
-    if isinstance(contents, str):
-        contents = [contents]
-        filenames = [filenames]
-    
-    # Find the annotation file
-    annotation_content = None
-    annotation_filename = None
-    for content, filename in zip(contents, filenames):
-        if 'annotation' in filename.lower():
-            annotation_content = content
-            annotation_filename = filename
-            break
-    
-    if annotation_content is None:
-        return [], []
-    
-    try:
-        # Parse the annotation file
-        content_type, content_string = annotation_content.split(',')
-        decoded = base64.b64decode(content_string)
-        
-        # Determine file type and parse accordingly
-        if annotation_filename.endswith('.csv'):
-            annotation_df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
-        elif annotation_filename.endswith('.tsv') or annotation_filename.endswith('.txt'):
-            annotation_df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t')
-        elif annotation_filename.endswith('.xlsx') or annotation_filename.endswith('.xls'):
-            annotation_df = pd.read_excel(io.BytesIO(decoded))
-        else:
-            return [], []
-        
-        # Create columns dynamically based on annotation dataframe columns
-        columns = [{'name': col, 'id': col, 'editable': True} for col in annotation_df.columns]
-        
-        # Convert dataframe to list of dictionaries for table data
-        data = annotation_df.to_dict('records')
-        
-        return columns, data
-        
-    except Exception as e:
-        print(f"Error reading annotation file: {str(e)}")
-        return [], []
