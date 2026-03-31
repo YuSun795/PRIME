@@ -364,9 +364,10 @@ def show_results_normal_IP(contents,filename,n_clicks, median_filter, allow_nas,
         EB_data = dataframe.iloc[:,0:1]
         for bait in baits_value:
             df_split = dataframe[bait + f'_vs_{control_name}_ratios'].apply(pd.Series)
-            df_split.columns = ['R1','R2','R3','R4']
+            replicate_cols = [f'R{i + 1}' for i in range(df_split.shape[1])]
+            df_split.columns = replicate_cols
             df_EB_data = pd.concat([dataframe, df_split], axis=1)
-            df_EB_data.loc[:,['Genes','R1','R2','R3','R4']].to_csv(tmp_save_path + bait +"_EB_data.csv", index=False)
+            df_EB_data.loc[:, ['Genes'] + replicate_cols].to_csv(tmp_save_path + bait +"_EB_data.csv", index=False)
             r_script_path = r_path
             input_filename = tmp_save_path + bait +"_EB_data.csv"
             subprocess.run(["Rscript", r_script_path, input_filename, tmp_save_path + bait +'_results.csv'],check=True)
@@ -435,9 +436,10 @@ def show_results_cond_comp(contents,filename,n_clicks, median_filter, allow_nas,
         EB_data = dataframe.iloc[:,0:1]
         for bait in baits_value:
             df_split = dataframe[bait + f'_vs_{control_name}_ratios'].apply(pd.Series)
-            df_split.columns = ['R1','R2','R3','R4']
+            replicate_cols = [f'R{i + 1}' for i in range(df_split.shape[1])]
+            df_split.columns = replicate_cols
             df_EB_data = pd.concat([dataframe, df_split], axis=1)
-            df_EB_data.loc[:,['Genes','R1','R2','R3','R4']].to_csv(tmp_save_path + bait +"_EB_data.csv", index=False)
+            df_EB_data.loc[:, ['Genes'] + replicate_cols].to_csv(tmp_save_path + bait +"_EB_data.csv", index=False)
             r_script_path = r_path
             input_filename = tmp_save_path + bait +"_EB_data.csv"
             subprocess.run(["Rscript", r_script_path, input_filename, tmp_save_path + bait +'_results.csv'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -920,11 +922,13 @@ def processed_volcano(bait,psm_cutoff,savename):
         rawpval_columns = str(data.columns[(~data.columns.str.contains('adjusted')) & 
                                     (data.columns.str.contains('p_value'))][0])
         protein_columns = str(data.columns[data.columns.str.contains('Genes')][0])
-        data['MED_log2FC'] = round(data[log2_columns],4).astype(str)
-        data['MIN_log2FC'] = round(data[min_log2_columns],4).astype(str)
-        data['RAW_pval'] = round(data[rawpval_columns],4).astype(str)
-        data['Adjpval'] = round(data[adjpval_columns],4).astype(str)
-        data = data.fillna(1)
+        numeric_cols = data.select_dtypes(include='number').columns
+        data[numeric_cols] = data[numeric_cols].fillna(1)
+        data[protein_columns] = data[protein_columns].map(str)
+        data['MED_log2FC'] = data[log2_columns].round(4).map(str)
+        data['MIN_log2FC'] = data[min_log2_columns].round(4).map(str)
+        data['RAW_pval'] = data[rawpval_columns].round(4).map(str)
+        data['Adjpval'] = data[adjpval_columns].round(4).map(str)
         pepcounts = data.columns[data.columns.str.contains('PepCount|count|PSM')]
         data['PSMs_str'] = data[pepcounts].apply(
             lambda row: '<br>'.join([f"{col}: {val}" for col, val in row.items() if pd.notnull(val)]),
@@ -1014,11 +1018,13 @@ def processed_volcano_cond(bait,comparison,condition):
         rawpval_columns = str(data.columns[(~data.columns.str.contains('adjusted')) & 
                                     (data.columns.str.contains('p_value'))][0])
         protein_columns = str(data.columns[data.columns.str.contains('Genes')][0])
-        data['MED_log2FC'] = round(data[log2_columns],4).astype(str)
-        data['MIN_log2FC'] = round(data[MIN_log2_columns],4).astype(str)
-        data['RAW_pval'] = round(data[rawpval_columns],4).astype(str)
-        data['Adjpval'] = round(data[adjpval_columns],4).astype(str)
-        data = data.fillna(1)
+        numeric_cols = data.select_dtypes(include='number').columns
+        data[numeric_cols] = data[numeric_cols].fillna(1)
+        data[protein_columns] = data[protein_columns].map(str)
+        data['MED_log2FC'] = data[log2_columns].round(4).map(str)
+        data['MIN_log2FC'] = data[MIN_log2_columns].round(4).map(str)
+        data['RAW_pval'] = data[rawpval_columns].round(4).map(str)
+        data['Adjpval'] = data[adjpval_columns].round(4).map(str)
         pepcounts = data.columns[data.columns.str.contains('PepCount|count|PSM')]
         data['PSMs_str'] = data[pepcounts].apply(
             lambda row: '<br>'.join([f"{col}: {val}" for col, val in row.items() if pd.notnull(val)]),
@@ -1095,6 +1101,7 @@ def processed_volcano_cond(bait,comparison,condition):
 def volcano(file_name, data, UniProt_ID,p_value_col_name,adj_p_value_col_name, log2fc_med_col_name, log2fc_col_name, log2FC_threshold = 1, adjpval_threshold=0.05, font_size=15, show_title=False):
     fig = go.Figure()
     df = data.copy()
+    df['Genes'] = df['Genes'].astype(str)
     df['adj_pval_str'] = round(df[adj_p_value_col_name],4).astype(str)
     df['med_log2FC_str'] = round(df[log2fc_med_col_name],4).astype(str)
     df['log2FC_str'] = round(df[log2fc_col_name],4).astype(str)
@@ -1203,9 +1210,10 @@ def condition_comparison(df, bait1, bait2, bait_annotation,bait1_interactomes,ba
                                                                     [f'{bait1}_R1', f'{bait1}_R2',f'{bait1}_R3', f'{bait1}_R4',
                                                                     'control_R1', 'control_R2', 'control_R3','control_R4'],data,scaling_factors), axis=1,result_type='expand')
     df_split = data['ratios'].apply(pd.Series)
-    df_split.columns = ['R1','R2','R3','R4']
+    replicate_cols = [f'R{i + 1}' for i in range(df_split.shape[1])]
+    df_split.columns = replicate_cols
     df_EB_data = pd.concat([data, df_split], axis=1)
-    df_EB_data.loc[:,['Genes','R1','R2','R3','R4']].to_csv(f'{tmp_save_path}{bait1}vs{bait2}_data.csv', index=False)
+    df_EB_data.loc[:, ['Genes'] + replicate_cols].to_csv(f'{tmp_save_path}{bait1}vs{bait2}_data.csv', index=False)
     r_script_path = r_path
     input_filename = f'{tmp_save_path}{bait1}vs{bait2}_data.csv'
     subprocess.run(["Rscript", r_script_path, input_filename, f'{tmp_save_path}{bait1}vs{bait2}_EB_data.csv'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
