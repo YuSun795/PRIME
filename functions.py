@@ -34,47 +34,159 @@ def cleanup_tmp():
                 pass
 
 def parse_contents(contents, filename):
-    content_type, content_string = contents.split(',')
-    try:
-        if 'report.unique_genes_matrix.tsv' in filename :
-            message = 'Unique Genes Matrix File Uploaded'
-        elif 'report.tsv' in filename:
-            message = 'Report File Uploaded'
-        elif 'report.parquet' in filename:
-            message = 'Report File Uploaded'
-        elif 'Annotation.csv' in filename or 'annotation.csv' in filename:
-            message = 'Annotation File Uploaded'
-        else:
-            message = 'Please check the files you uploaded'
-    except Exception as e:
-        print(e)
-        return html.Div([
-            'There was an error processing this file.'
-        ])
+    if not filename:
+        return html.Div(['There was an error processing this file.'])
+
+    normalized_filename = filename.lower()
+    if 'report.unique_genes_matrix.tsv' in normalized_filename:
+        message = 'Unique Genes Matrix File Uploaded'
+    elif 'report.tsv' in normalized_filename or 'report.parquet' in normalized_filename:
+        message = 'Report File Uploaded'
+    elif 'annotation.csv' in normalized_filename:
+        message = 'Annotation File Uploaded'
+    else:
+        message = 'Please check the files you uploaded'
 
     return html.Div([
         html.H5(message)
     ])
 
+def _decode_upload_contents(contents):
+    _, content_string = contents.split(',', 1)
+    return base64.b64decode(content_string)
+
+def _read_upload_header(decoded, filename):
+    normalized_filename = filename.lower()
+    if normalized_filename.endswith(('.xls', '.xlsx')):
+        return pd.read_excel(io.BytesIO(decoded), nrows=0)
+    if normalized_filename.endswith('.csv'):
+        return pd.read_csv(io.BytesIO(decoded), nrows=0)
+    if normalized_filename.endswith(('.tsv', '.txt')):
+        return pd.read_csv(io.BytesIO(decoded), sep='\t', nrows=0)
+    if normalized_filename.endswith('.parquet'):
+        return pd.read_parquet(io.BytesIO(decoded))
+    raise ValueError('Unsupported file type.')
+
+def _read_decoded_upload_table(decoded, filename, usecols=None):
+    normalized_filename = filename.lower()
+    if normalized_filename.endswith(('.xls', '.xlsx')):
+        return pd.read_excel(io.BytesIO(decoded), usecols=usecols)
+    if normalized_filename.endswith('.csv'):
+        return pd.read_csv(io.BytesIO(decoded), usecols=usecols)
+    if normalized_filename.endswith('.parquet'):
+        read_kwargs = {'columns': usecols} if usecols is not None else {}
+        return pd.read_parquet(io.BytesIO(decoded), **read_kwargs)
+    if normalized_filename.endswith(('.tsv', '.txt')):
+        return pd.read_csv(io.BytesIO(decoded), sep='\t', usecols=usecols)
+    raise ValueError('Unsupported file type.')
+
+def _collect_unique_upload_values(decoded, filename, column_names, chunk_size=50000):
+    normalized_filename = filename.lower()
+    selected_columns = list(column_names)
+    unique_values = {column: set() for column in selected_columns}
+
+    if not selected_columns:
+        return {column: [] for column in column_names}
+
+    if normalized_filename.endswith('.csv'):
+        reader = pd.read_csv(io.BytesIO(decoded), usecols=selected_columns, chunksize=chunk_size)
+        for chunk in reader:
+            for column in selected_columns:
+                unique_values[column].update(chunk[column].dropna().astype(str).tolist())
+    elif normalized_filename.endswith(('.tsv', '.txt')):
+        reader = pd.read_csv(io.BytesIO(decoded), sep='\t', usecols=selected_columns, chunksize=chunk_size)
+        for chunk in reader:
+            for column in selected_columns:
+                unique_values[column].update(chunk[column].dropna().astype(str).tolist())
+    elif normalized_filename.endswith(('.xls', '.xlsx')):
+        df = pd.read_excel(io.BytesIO(decoded), usecols=selected_columns)
+        for column in selected_columns:
+            unique_values[column].update(df[column].dropna().astype(str).tolist())
+    elif normalized_filename.endswith('.parquet'):
+        df = pd.read_parquet(io.BytesIO(decoded), columns=selected_columns)
+        for column in selected_columns:
+            unique_values[column].update(df[column].dropna().astype(str).tolist())
+    else:
+        raise ValueError('Unsupported file type.')
+
+    return {column: sorted(values) for column, values in unique_values.items()}
+
+def _save_uploaded_results_file(decoded, filename, save_path, chunk_size=50000):
+    normalized_filename = filename.lower()
+
+    if normalized_filename.endswith('.csv'):
+        with open(save_path, 'wb') as output_file:
+            output_file.write(decoded)
+        return
+
+    if normalized_filename.endswith(('.tsv', '.txt')):
+        first_chunk = True
+        for chunk in pd.read_csv(io.BytesIO(decoded), sep='\t', chunksize=chunk_size):
+            chunk.to_csv(save_path, mode='w' if first_chunk else 'a', index=False, header=first_chunk)
+            first_chunk = False
+        return
+
+    if normalized_filename.endswith(('.xls', '.xlsx')):
+        pd.read_excel(io.BytesIO(decoded)).to_csv(save_path, index=False)
+        return
+
+    if normalized_filename.endswith('.parquet'):
+        pd.read_parquet(io.BytesIO(decoded)).to_csv(save_path, index=False)
+        return
+
+    raise ValueError('Unsupported file type.')
+
+def _process_result_upload(contents, filename):
+    if contents is None:
+        empty_message = html.Div('No file uploaded or no columns found.')
+        return empty_message, [], []
+
+    try:
+        decoded = _decode_upload_contents(contents)
+        header_df = _read_upload_header(decoded, filename)
+        columns = list(header_df.columns)
+        baits = sorted({column.split('_')[0] for column in columns if 'p_value' in column})
+        savename = "_".join(baits) + "_results.csv"
+        save_path = os.path.join(os.path.dirname(__file__), f"Results/{savename}")
+        _save_uploaded_results_file(decoded, filename, save_path)
+
+        option_columns = [column for column in ['Genes', 'Protein.Group'] if column in columns]
+        unique_values = _collect_unique_upload_values(decoded, filename, option_columns)
+        gene_names = unique_values.get('Genes', [])
+        uniprot_ids = unique_values.get('Protein.Group', [])
+        bait_data = [[bait, bait] for bait in baits]
+
+        card = dbc.Card([
+                    dbc.CardHeader("Select Bait to show the results"),
+                    dbc.CardBody([
+                        dmc.RadioGroup(
+                            id='baits_result',
+                            children=dmc.Group([dmc.Radio(l, value=k) for k, l in bait_data], my=10),
+                            value=baits[0] if baits else None,
+                            mb=10,
+                            ),
+                        dmc.Button("Apply", id='btn_result_bait',
+                                   variant="gradient",
+                                   gradient={"from": "orange", "to": "red"})
+                    ])
+                ])
+        return card, gene_names, uniprot_ids
+    except Exception as e:
+        error_message = html.Div(f"Error parsing file: {str(e)}")
+        return error_message, [], []
+
 # Check baits in the experiment
 def checkbox_ui(contents, filename):
-    if contents is None:
+    if contents is None or not filename:
         return html.Div("No file uploaded or no columns found.")
-    elif 'Annotation' in filename or 'annotation' in filename:
+    normalized_filename = filename.lower()
+    if 'annotation' in normalized_filename:
         try:
-            content_type, content_string = contents.split(',')
-            decoded = base64.b64decode(content_string)
-            if filename.endswith('.xls') or filename.endswith('.xlsx'):
-                df = pd.read_excel(io.BytesIO(decoded))
-            elif filename.endswith('.csv'):
-                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
-            elif filename.endswith('.tsv') or filename.endswith('.txt'):
-                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t')
-            else:
+            df = checkbox_table(contents, filename)
+            if df is None:
                 return html.Div("Unsupported file type.")
             df = df[df['Control'] == False]
-            baits = list(set([val.split('_')[0] for val in df.iloc[:,1].tolist()]))
-            baits.sort()
+            baits = sorted({val.split('_')[0] for val in df.iloc[:, 1].dropna().tolist()})
 
             return dbc.Checklist(
                 id='baits',
@@ -89,41 +201,8 @@ def checkbox_ui(contents, filename):
             return html.Div(f"Error parsing file: {str(e)}")
 
 def checkbox_ui_result(contents, filename):
-    if contents is None:
-        return html.Div("No file uploaded or no columns found.")
-    else:
-        try:
-            content_type, content_string = contents.split(',')
-            decoded = base64.b64decode(content_string)
-            if filename.endswith('.xls') or filename.endswith('.xlsx'):
-                df = pd.read_excel(io.BytesIO(decoded))
-            elif filename.endswith('.csv'):
-                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
-            elif filename.endswith('.tsv') or filename.endswith('.txt'):
-                df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t')
-            else:
-                return html.Div("Unsupported file type.")
-            baits = list(set([val.split('_')[0] for val in df.columns if 'p_value' in val]))
-            baits.sort()
-            bait_data = [[bait, bait] for bait in baits]
-            savename = "_".join(baits) + "_results.csv"
-            df.to_csv(os.path.join(os.path.dirname(__file__), f"Results/{savename}"), index=False)
-            return dbc.Card([
-                        dbc.CardHeader("Select Bait to show the results"),
-                        dbc.CardBody([
-                            dmc.RadioGroup(
-                                id='baits_result',
-                                children=dmc.Group([dmc.Radio(l, value=k) for k, l in bait_data], my=10),
-                                value=baits[0] if baits else None,
-                                mb=10,
-                                ),
-                            dmc.Button("Apply", id='btn_result_bait',
-                                       variant="gradient",
-                                       gradient={"from": "orange", "to": "red"})
-                        ])
-                    ])
-        except Exception as e:
-            return html.Div(f"Error parsing file: {str(e)}")
+    card, _, _ = _process_result_upload(contents, filename)
+    return card
         
 def update_protein_labels(contents, filename):
     if contents is None:
@@ -149,22 +228,12 @@ def update_protein_name(contents, filename):
     if contents is None:
         return [], []
     try:
-        content_type, content_string = contents.split(',')
-        decoded = base64.b64decode(content_string)
-        if filename.endswith('.xls') or filename.endswith('.xlsx'):
-            df = pd.read_excel(io.BytesIO(decoded))
-        elif filename.endswith('.csv'):
-            df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
-        elif filename.endswith(('.tsv', '.txt')):
-            df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t')
-        else:
-            print("Unsupported file type:", filename)
-            return []
-        if 'Genes' not in list(df.columns):
+        decoded = _decode_upload_contents(contents)
+        header_df = _read_upload_header(decoded, filename)
+        if 'Genes' not in list(header_df.columns):
             print("P Required columns not found")
             return []
-        gene_names = df['Genes'].dropna().unique().tolist()
-        return gene_names
+        return _collect_unique_upload_values(decoded, filename, ['Genes']).get('Genes', [])
     except Exception as e:
         print("Error parsing file:", e)
         return []
@@ -173,51 +242,25 @@ def update_uniprot_id(contents, filename):
     if contents is None:
         return [], []
     try:
-        content_type, content_string = contents.split(',')
-        decoded = base64.b64decode(content_string)
-        if filename.endswith('.xls') or filename.endswith('.xlsx'):
-            df = pd.read_excel(io.BytesIO(decoded))
-        elif filename.endswith('.csv'):
-            df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
-        elif filename.endswith(('.tsv', '.txt')):
-            df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t')
-        else:
-            print("Unsupported file type:", filename)
-            return []
-        if 'Protein.Group' not in list(df.columns):
+        decoded = _decode_upload_contents(contents)
+        header_df = _read_upload_header(decoded, filename)
+        if 'Protein.Group' not in list(header_df.columns):
             print("U Required columns not found")
             return []
-        uniport_id = df['Protein.Group'].dropna().unique().tolist()
-        return uniport_id
+        return _collect_unique_upload_values(decoded, filename, ['Protein.Group']).get('Protein.Group', [])
     except Exception as e:
         print("Error parsing file:", e)
         return []
 
-def checkbox_table(contents, filename):
+def checkbox_table(contents, filename, usecols=None):
     """Decode uploaded file and return a pandas DataFrame or None on failure."""
     if contents is None or filename is None:
         # No file uploaded
         return None
 
     try:
-        content_type, content_string = contents.split(',')
-        decoded = base64.b64decode(content_string)
-
-        fname = filename.lower()
-
-        if fname.endswith(('.xls', '.xlsx')):
-            df = pd.read_excel(io.BytesIO(decoded))
-        elif fname.endswith('.csv'):
-            df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
-        elif fname.endswith('.parquet'):
-            df = pd.read_parquet(io.BytesIO(decoded), engine='pyarrow')
-        elif fname.endswith(('.tsv', '.txt')):
-            df = pd.read_csv(io.BytesIO(decoded), sep='\t')
-        else:
-            # Unsupported file type
-            return None
-
-        return df
+        decoded = _decode_upload_contents(contents)
+        return _read_decoded_upload_table(decoded, filename, usecols=usecols)
 
     except Exception as e:
         # Log error for debugging, but don't return a Div here
@@ -225,28 +268,29 @@ def checkbox_table(contents, filename):
         return None
 
 def handle_upload(contents, filenames):
-        if isinstance(contents, str):
-            contents = [contents]
-            filenames = [filenames]
-        upload_output = [parse_contents(c, n) for c, n in zip(contents, filenames)]
-        checkbox_output = [checkbox_ui(c, n) for c, n in zip(contents, filenames)]
-        return upload_output, checkbox_output
+    if isinstance(contents, str):
+        contents = [contents]
+        filenames = [filenames]
+    upload_output = [parse_contents(c, n) for c, n in zip(contents, filenames)]
+    checkbox_output = [checkbox_ui(c, n) for c, n in zip(contents, filenames)]
+    return upload_output, checkbox_output
 
 def handle_upload_result(contents, filenames):
-        if isinstance(contents, str):
-            contents = [contents]
-            filenames = [filenames]
-        checkbox_output = [checkbox_ui_result(c, n) for c, n in zip(contents, filenames)]
-        protein_options = [update_protein_name(c, n) for c, n in zip(contents, filenames)]
-        uniport_options = [update_uniprot_id(c, n) for c, n in zip(contents, filenames)]
-        return checkbox_output, protein_options[0], uniport_options[0]
+    if isinstance(contents, str):
+        contents = [contents]
+        filenames = [filenames]
+    processed_uploads = [_process_result_upload(c, n) for c, n in zip(contents, filenames)]
+    checkbox_output = [upload[0] for upload in processed_uploads]
+    protein_options = [upload[1] for upload in processed_uploads]
+    uniport_options = [upload[2] for upload in processed_uploads]
+    return checkbox_output, protein_options[0], uniport_options[0]
 
 def handle_upload_result_label_protein(contents, filenames):
-        if isinstance(contents, str):
-            contents = [contents]
-            filenames = [filenames]
-        protein_list = [update_protein_labels(c, n) for c, n in zip(contents, filenames)]
-        return protein_list[0]
+    if isinstance(contents, str):
+        contents = [contents]
+        filenames = [filenames]
+    protein_list = [update_protein_labels(c, n) for c, n in zip(contents, filenames)]
+    return protein_list[0]
 
 def conditions_ui(contents, filename):
     if contents is None:
@@ -337,17 +381,19 @@ def show_results_normal_IP(contents,filename,n_clicks, median_filter, allow_nas,
         raise PreventUpdate
     tmp_save_path = os.path.join(os.path.dirname(__file__), "tmp/")
     result_save_path = os.path.join(os.path.dirname(__file__), "Results/")
+    filename_to_index = {name: index for index, name in enumerate(filename)}
     annotation_index = next(
         (i for i, val in enumerate(filename) if '.tsv' not in val),
         None 
     )
     baits_value = baits[0]['props']['value']
     annotation_data = checkbox_table(contents[annotation_index], filename[annotation_index])
-    raw_data = checkbox_table(contents[filename.index('report.unique_genes_matrix.tsv')], filename[filename.index('report.unique_genes_matrix.tsv')])
-    if 'report.tsv' in filename:
-        report_data = checkbox_table(contents[filename.index('report.tsv')], filename[filename.index('report.tsv')])
+    raw_data = checkbox_table(contents[filename_to_index['report.unique_genes_matrix.tsv']], filename[filename_to_index['report.unique_genes_matrix.tsv']])
+    report_usecols = ['Genes', 'Run', 'Protein.Group']
+    if 'report.tsv' in filename_to_index:
+        report_data = checkbox_table(contents[filename_to_index['report.tsv']], filename[filename_to_index['report.tsv']], usecols=report_usecols)
     else:
-        report_data = checkbox_table(contents[filename.index('report.parquet')], filename[filename.index('report.parquet')])
+        report_data = checkbox_table(contents[filename_to_index['report.parquet']], filename[filename_to_index['report.parquet']], usecols=report_usecols)
     if raw_data is None or annotation_data is None or report_data is None or len(baits_value) == 0:
         raise PreventUpdate
     else:
@@ -371,7 +417,8 @@ def show_results_normal_IP(contents,filename,n_clicks, median_filter, allow_nas,
             r_script_path = r_path
             input_filename = tmp_save_path + bait +"_EB_data.csv"
             subprocess.run(["Rscript", r_script_path, input_filename, tmp_save_path + bait +'_results.csv'],check=True)
-            EB_data = EB_data.merge(pd.read_csv(tmp_save_path + bait +'_results.csv').loc[:,['Genes','pvalue','FDR']].rename(columns={'pvalue': bait +'_p_value','FDR': bait + '_p_value_adjusted'}),on='Genes', how='outer').merge(df_EB_data.loc[:,['Genes',bait + f'_vs_{control_name}_log2FC', bait +f'_vs_{control_name}_min_log2FC']],on='Genes',how='outer')
+            eb_result = pd.read_csv(tmp_save_path + bait +'_results.csv', usecols=['Genes','pvalue','FDR'])
+            EB_data = EB_data.merge(eb_result.rename(columns={'pvalue': bait +'_p_value','FDR': bait + '_p_value_adjusted'}), on='Genes', how='outer').merge(df_EB_data.loc[:,['Genes',bait + f'_vs_{control_name}_log2FC', bait +f'_vs_{control_name}_min_log2FC']],on='Genes',how='outer')
         mapping_dict = {str(k).split('\\')[-1].split('.')[0]: v for k, v in column_dict.items()}
         report_data['Run'] = report_data['Run'].replace(mapping_dict)
         final = get_peptide_count(report_data,EB_data)
@@ -410,16 +457,18 @@ def show_results_cond_comp(contents,filename,n_clicks, median_filter, allow_nas,
     comparison_index = comparison_direction['props']['children'][1]['props']['value']
     tmp_save_path = os.path.join(os.path.dirname(__file__), "tmp/")
     result_save_path = os.path.join(os.path.dirname(__file__), "Results/")
+    filename_to_index = {name: index for index, name in enumerate(filename)}
     annotation_index = next(
         (i for i, val in enumerate(filename) if '.tsv' not in val),
         None 
     )
     annotation_data = checkbox_table(contents[annotation_index], filename[annotation_index])
-    raw_data = checkbox_table(contents[filename.index('report.unique_genes_matrix.tsv')], filename[filename.index('report.unique_genes_matrix.tsv')])
-    if 'report.tsv' in filename:
-        report_data = checkbox_table(contents[filename.index('report.tsv')], filename[filename.index('report.tsv')])
+    raw_data = checkbox_table(contents[filename_to_index['report.unique_genes_matrix.tsv']], filename[filename_to_index['report.unique_genes_matrix.tsv']])
+    report_usecols = ['Genes', 'Run', 'Protein.Group']
+    if 'report.tsv' in filename_to_index:
+        report_data = checkbox_table(contents[filename_to_index['report.tsv']], filename[filename_to_index['report.tsv']], usecols=report_usecols)
     else:
-        report_data = checkbox_table(contents[filename.index('report.parquet')], filename[filename.index('report.parquet')])
+        report_data = checkbox_table(contents[filename_to_index['report.parquet']], filename[filename_to_index['report.parquet']], usecols=report_usecols)
     if raw_data is None or annotation_data is None or report_data is None or annotation_data.empty or raw_data.empty or report_data.empty or len(baits_value) == 0:
         raise PreventUpdate
     else:
@@ -443,7 +492,8 @@ def show_results_cond_comp(contents,filename,n_clicks, median_filter, allow_nas,
             r_script_path = r_path
             input_filename = tmp_save_path + bait +"_EB_data.csv"
             subprocess.run(["Rscript", r_script_path, input_filename, tmp_save_path + bait +'_results.csv'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            EB_data = EB_data.merge(pd.read_csv(tmp_save_path + bait +'_results.csv').loc[:,['Genes','pvalue','FDR']].rename(columns={'pvalue': bait +'_p_value','FDR': bait + '_p_value_adjusted'}),on='Genes', how='outer').merge(df_EB_data.loc[:,['Genes',bait + f'_vs_{control_name}_log2FC', bait +f'_vs_{control_name}_min_log2FC']],on='Genes',how='outer')
+            eb_result = pd.read_csv(tmp_save_path + bait +'_results.csv', usecols=['Genes','pvalue','FDR'])
+            EB_data = EB_data.merge(eb_result.rename(columns={'pvalue': bait +'_p_value','FDR': bait + '_p_value_adjusted'}),on='Genes', how='outer').merge(df_EB_data.loc[:,['Genes',bait + f'_vs_{control_name}_log2FC', bait +f'_vs_{control_name}_min_log2FC']],on='Genes',how='outer')
         mapping_dict = {str(key).split('\\')[-1].split('.')[0]: value
         for key, value in column_dict.items()}
         report_data['Run'] = report_data['Run'].replace(mapping_dict)
