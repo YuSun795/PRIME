@@ -1,12 +1,12 @@
 import base64
-import io
+import csv
 import os
+import shutil
 import subprocess
 import tempfile
 import time
 import uuid
 import dash
-import pandas as pd
 from dash import html, dcc, dash_table, callback, Output, Input, State
 from dash.exceptions import PreventUpdate
 import dash_bootstrap_components as dbc
@@ -17,6 +17,97 @@ dash.register_page(__name__, path='/dda')
 
 # In-memory task registry for long-running DDA processing jobs.
 PROCESS_TASKS = {}
+PREVIEW_ROW_LIMIT = 10
+ERROR_LOG_TAIL_BYTES = 4096
+
+
+def cleanup_temp_dir(temp_dir):
+    if temp_dir and os.path.isdir(temp_dir):
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def write_uploaded_msstats_to_temp(contents, filename):
+    if contents is None:
+        return None, None, 'No file uploaded yet.'
+
+    if not filename or str(filename).lower() != 'msstats.csv':
+        return None, None, 'Please upload a file named msstats.csv.'
+
+    try:
+        payload = contents.split(',', 1)[1] if ',' in contents else contents
+        decoded = base64.b64decode(payload)
+    except Exception as exc:
+        return None, None, f'Error decoding uploaded CSV: {str(exc)}'
+
+    temp_dir = tempfile.mkdtemp(prefix='dda_upload_')
+    input_path = os.path.join(temp_dir, 'msstats.csv')
+    with open(input_path, 'wb') as file_handle:
+        file_handle.write(decoded)
+
+    upload_info = {
+        'temp_dir': temp_dir,
+        'input_path': input_path,
+        'size_bytes': len(decoded),
+    }
+    return upload_info, input_path, None
+
+
+def read_log_tail(file_path, max_bytes=ERROR_LOG_TAIL_BYTES):
+    if not file_path or not os.path.exists(file_path):
+        return ''
+
+    with open(file_path, 'rb') as file_handle:
+        file_handle.seek(0, os.SEEK_END)
+        file_size = file_handle.tell()
+        file_handle.seek(max(0, file_size - max_bytes))
+        content = file_handle.read().decode('utf-8', errors='replace').strip()
+
+    if file_size > max_bytes:
+        return f'...{content}'
+    return content
+
+
+def build_csv_preview(file_path, filename, max_rows=PREVIEW_ROW_LIMIT):
+    with open(file_path, 'r', encoding='utf-8-sig', newline='') as file_handle:
+        reader = csv.DictReader(file_handle)
+        columns = reader.fieldnames or []
+        rows = []
+        for _, row in zip(range(max_rows), reader):
+            rows.append({column: row.get(column, '') for column in columns})
+
+    if not columns:
+        return html.Div('Uploaded msstats.csv does not contain a header row.', style={'color': '#b02a37'})
+
+    if not rows:
+        return html.Div('Uploaded msstats.csv is empty.', style={'color': '#b02a37'})
+
+    return html.Div([
+        html.Div(f'Showing top {max_rows} rows of {filename}', style={'fontWeight': '600', 'marginBottom': '8px'}),
+        dash_table.DataTable(
+            columns=[{'name': column, 'id': column} for column in columns],
+            data=rows,
+            page_size=max_rows,
+            style_table={'overflowX': 'auto'},
+            style_cell={'textAlign': 'left', 'fontSize': '12px', 'padding': '8px'},
+            style_header={'fontWeight': 'bold', 'backgroundColor': '#f8f9fa'}
+        )
+    ])
+
+
+def load_unique_column_values(file_path, column_name):
+    with open(file_path, 'r', encoding='utf-8-sig', newline='') as file_handle:
+        reader = csv.DictReader(file_handle)
+        columns = reader.fieldnames or []
+        if column_name not in columns:
+            return None
+
+        unique_values = set()
+        for row in reader:
+            value = str(row.get(column_name, '') or '').strip()
+            if value:
+                unique_values.add(value)
+
+    return sorted(unique_values)
 
 
 layout = [
@@ -115,7 +206,8 @@ layout = [
                         multiple=False
                     ),
                     html.Div(id='dda-upload-preview', style={'marginTop': '12px'})
-                ])
+                ]),
+                dcc.Store(id='dda-upload-temp-file')
             ]), width=12)
         ], className='g-3 mb-4'),
         dbc.Row([
@@ -268,38 +360,27 @@ layout = [
 
 @callback(
     Output('dda-upload-preview', 'children'),
+    Output('dda-upload-temp-file', 'data'),
     Input('upload-data-dda-placeholder', 'contents'),
-    State('upload-data-dda-placeholder', 'filename')
+    State('upload-data-dda-placeholder', 'filename'),
+    State('dda-upload-temp-file', 'data')
 )
-def preview_msstats_upload(contents, filename):
+def preview_msstats_upload(contents, filename, existing_upload_info):
     if contents is None:
-        return html.Div('No file uploaded yet.', style={'color': '#666'})
+        return html.Div('No file uploaded yet.', style={'color': '#666'}), None
 
-    if not filename or str(filename).lower() != 'msstats.csv':
-        return html.Div('Please upload a file named msstats.csv.', style={'color': '#b02a37'})
+    cleanup_temp_dir((existing_upload_info or {}).get('temp_dir'))
+
+    upload_info, input_path, error_message = write_uploaded_msstats_to_temp(contents, filename)
+    if error_message:
+        return html.Div(error_message, style={'color': '#b02a37'}), None
 
     try:
-        payload = contents.split(',', 1)[1] if ',' in contents else contents
-        decoded = base64.b64decode(payload)
-        df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
-    except Exception as e:
-        return html.Div(f'Error reading uploaded CSV: {str(e)}', style={'color': '#b02a37'})
+        preview = build_csv_preview(input_path, filename)
+    except Exception as exc:
+        return html.Div(f'Error reading uploaded CSV: {str(exc)}', style={'color': '#b02a37'}), None
 
-    if df.empty:
-        return html.Div('Uploaded msstats.csv is empty.', style={'color': '#b02a37'})
-
-    preview_df = df.head(10)
-    return html.Div([
-        html.Div(f'Showing top 10 rows of {filename}', style={'fontWeight': '600', 'marginBottom': '8px'}),
-        dash_table.DataTable(
-            columns=[{'name': c, 'id': c} for c in preview_df.columns],
-            data=preview_df.to_dict('records'),
-            page_size=10,
-            style_table={'overflowX': 'auto'},
-            style_cell={'textAlign': 'left', 'fontSize': '12px', 'padding': '8px'},
-            style_header={'fontWeight': 'bold', 'backgroundColor': '#f8f9fa'}
-        )
-    ])
+    return preview, upload_info
 
 
 @callback(
@@ -317,31 +398,27 @@ def toggle_global_standards_options(normalization_method):
     Output('dda-standards-selection', 'options'),
     Output('dda-standards-selection', 'placeholder'),
     Output('dda-standards-selection-message', 'children'),
-    Input('upload-data-dda-placeholder', 'contents'),
-    State('upload-data-dda-placeholder', 'filename'),
+    Input('dda-upload-temp-file', 'data'),
     Input('dda-normalization-method', 'value'),
     Input('dda-standards-type', 'value')
 )
-def update_standards_selection(contents, filename, normalization_method, standards_type):
+def update_standards_selection(upload_info, normalization_method, standards_type):
     if normalization_method != 'global_standards':
         return [], 'Select standards', ''
 
-    if contents is None or not filename or str(filename).lower() != 'msstats.csv':
+    if not upload_info or not upload_info.get('input_path'):
         return [], 'Upload msstats.csv to load standards', 'Please upload a file named msstats.csv.'
 
     try:
-        payload = contents.split(',', 1)[1] if ',' in contents else contents
-        decoded = base64.b64decode(payload)
-        df = pd.read_csv(io.StringIO(decoded.decode('utf-8')))
-    except Exception as e:
-        return [], 'Unable to read msstats.csv', f'Error reading uploaded CSV: {str(e)}'
+        input_path = upload_info['input_path']
+        source_col = 'ProteinName' if standards_type == 'proteins' else 'PeptideSequence'
+        unique_values = load_unique_column_values(input_path, source_col)
+    except Exception as exc:
+        return [], 'Unable to read msstats.csv', f'Error reading uploaded CSV: {str(exc)}'
 
-    source_col = 'ProteinName' if standards_type == 'proteins' else 'PeptideSequence'
-    if source_col not in df.columns:
+    if unique_values is None:
         return [], f"Column '{source_col}' not found", f"Required column '{source_col}' was not found in msstats.csv."
 
-    values = df[source_col].dropna().astype(str).str.strip()
-    unique_values = sorted({v for v in values if v != ''})
     options = [{'label': v, 'value': v} for v in unique_values]
 
     label = 'proteins' if standards_type == 'proteins' else 'peptides'
@@ -373,7 +450,7 @@ def toggle_top_n_container(feature_selection):
     Output('dda-task-id', 'data'),
     Input('dda-run-processing', 'n_clicks'),
     Input('dda-progress-interval', 'n_intervals'),
-    State('upload-data-dda-placeholder', 'contents'),
+    State('dda-upload-temp-file', 'data'),
     State('upload-data-dda-placeholder', 'filename'),
     State('dda-log-transformation', 'value'),
     State('dda-normalization-method', 'value'),
@@ -389,7 +466,7 @@ def toggle_top_n_container(feature_selection):
 def run_or_poll_dda_processing(
     n_clicks,
     n_intervals,
-    contents,
+    upload_info,
     filename,
     log_transformation,
     normalization_method,
@@ -416,7 +493,7 @@ def run_or_poll_dda_processing(
         if not n_clicks:
             raise PreventUpdate
 
-        if contents is None or not filename or str(filename).lower() != 'msstats.csv':
+        if not upload_info or not upload_info.get('input_path') or not filename or str(filename).lower() != 'msstats.csv':
             return (
                 html.Div('Please upload a file named msstats.csv.', style={'color': '#b02a37'}),
                 None,
@@ -448,12 +525,11 @@ def run_or_poll_dda_processing(
                 None
             )
 
-        try:
-            payload = contents.split(',', 1)[1] if ',' in contents else contents
-            decoded = base64.b64decode(payload)
-        except Exception as e:
+        input_path = upload_info['input_path']
+        temp_dir = upload_info['temp_dir']
+        if not os.path.exists(input_path):
             return (
-                html.Div(f'Error decoding uploaded file: {str(e)}', style={'color': '#b02a37'}),
+                html.Div('Uploaded msstats.csv is no longer available. Please upload it again.', style={'color': '#b02a37'}),
                 None,
                 hidden_download,
                 hidden_progress,
@@ -466,11 +542,6 @@ def run_or_poll_dda_processing(
                 0,
                 None
             )
-
-        temp_dir = tempfile.mkdtemp(prefix='dda_process_')
-        input_path = os.path.join(temp_dir, 'msstats.csv')
-        with open(input_path, 'wb') as f:
-            f.write(decoded)
 
         script_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'DDA Data process.R'))
         if not os.path.exists(script_path):
@@ -516,7 +587,11 @@ def run_or_poll_dda_processing(
         ]
 
         try:
-            process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            stdout_path = os.path.join(temp_dir, 'dda_stdout.log')
+            stderr_path = os.path.join(temp_dir, 'dda_stderr.log')
+            stdout_handle = open(stdout_path, 'w', encoding='utf-8')
+            stderr_handle = open(stderr_path, 'w', encoding='utf-8')
+            process = subprocess.Popen(cmd, stdout=stdout_handle, stderr=stderr_handle, text=True)
         except Exception as e:
             return (
                 html.Div(f'Failed to run Rscript: {str(e)}', style={'color': '#b02a37'}),
@@ -538,6 +613,10 @@ def run_or_poll_dda_processing(
             'process': process,
             'start_time': time.time(),
             'output_path': os.path.join(temp_dir, 'Protein_level_DDA_results.csv'),
+            'stdout_path': stdout_path,
+            'stderr_path': stderr_path,
+            'stdout_handle': stdout_handle,
+            'stderr_handle': stderr_handle,
         }
 
         return (
@@ -595,12 +674,17 @@ def run_or_poll_dda_processing(
                 task_id
             )
 
-        stdout, stderr = process.communicate()
+        for handle_name in ('stdout_handle', 'stderr_handle'):
+            handle = task.get(handle_name)
+            if handle and not handle.closed:
+                handle.close()
+
         output_path = task['output_path']
         PROCESS_TASKS.pop(task_id, None)
 
         if return_code != 0:
-            err = stderr.strip() if stderr else 'Unknown R processing error.'
+            stderr_output = read_log_tail(task.get('stderr_path'))
+            err = stderr_output or 'Unknown R processing error.'
             return (
                 html.Div(f'R processing failed: {err}', style={'color': '#b02a37'}),
                 None,

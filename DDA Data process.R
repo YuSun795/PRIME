@@ -83,15 +83,14 @@ filter_runs_by_missingness <- function(raw_df, threshold = 0.5) {
 		return(raw_df)
 	}
 
+	missing_by_run <- tapply(
+		is.na(raw_df[[intensity_col]]),
+		raw_df[[run_col]],
+		mean,
+		simplify = TRUE
+	)
+	keep_runs <- names(missing_by_run)[missing_by_run <= threshold]
 	run_levels <- unique(raw_df[[run_col]])
-	keep_runs <- c()
-	for (r in run_levels) {
-		one <- raw_df[raw_df[[run_col]] == r, , drop = FALSE]
-		miss_rate <- mean(is.na(one[[intensity_col]]))
-		if (miss_rate <= threshold) {
-			keep_runs <- c(keep_runs, r)
-		}
-	}
 
 	filtered <- raw_df[raw_df[[run_col]] %in% keep_runs, , drop = FALSE]
 	message(str_c("Run filtering: kept ", length(unique(filtered[[run_col]])), " / ", length(run_levels), " runs (threshold=", threshold, ")"))
@@ -164,6 +163,15 @@ if (tolower(norm_choice) %in% c("global_standards", "globalstandards")) {
 	dp_args$nameStandards <- standards_vec
 	dp_args$which_quantification <- if (tolower(standards_type) == "peptides") "FeatureLevel" else "ProteinLevel"
 }
+
+tmp_dir <- if (root_dir == "") file.path(getwd(), "tmp") else file.path(root_dir, "tmp")
+if (!dir.exists(tmp_dir)) {
+	dir.create(tmp_dir, recursive = TRUE, showWarnings = FALSE)
+}
+
+old_wd <- getwd()
+on.exit(setwd(old_wd), add = TRUE)
+setwd(tmp_dir)
 
 message("Running MSstats::dataProcess with selected parameters...")
 processed_data <- do.call(dataProcess, dp_args)
