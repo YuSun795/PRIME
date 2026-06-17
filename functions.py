@@ -261,6 +261,10 @@ def checkbox_table(contents, filename, usecols=None):
     try:
         decoded = _decode_upload_contents(contents)
         return _read_decoded_upload_table(decoded, filename, usecols=usecols)
+<<<<<<< HEAD
+=======
+
+>>>>>>> c91c81e88b072d366423d5adc773837975dec12b
     except Exception as e:
         # Log error for debugging, but keep None-return contract for callers.
         print(f"Error parsing file {filename}: {e}", flush=True)
