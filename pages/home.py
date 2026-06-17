@@ -23,7 +23,7 @@ layout = [
     html.Nav(className='navbar navbar-expand-md navbar-default', children=[
         html.Div(className='container-fluid', children=[
             html.A(className='navbar-brand',href='/', children=[
-                html.Img(className='custom-image', src='/assets/YuLabModern.png', height='50px')]),
+                html.Img(className='custom-image', src='/assets/PRIME_logo.png', height='50px')]),
         html.Div(id='navbar-collapse-856330', className='collapse navbar-collapse', children=[
             html.Ul(className='nav navbar-nav nav-underline', children=[
                 html.Li(className='nav-item', children=[
@@ -62,6 +62,24 @@ layout = [
                     ])
                 ]),
                 html.Li(className='nav-item', children=[
+                    html.A(className='nav-link', href='functional', children=[
+                        DashIconify(icon="mdi:chart-box-outline",width=30,  height=30, rotate=0),
+                        'Functional Profiling'
+                    ])
+                ]),
+                html.Li(className='nav-item', children=[
+                    html.A(className='nav-link', href='network', children=[
+                        DashIconify(icon="mdi:graph-outline",width=30,  height=30, rotate=0),
+                        'Protein Network'
+                    ])
+                ]),
+                html.Li(className='nav-item', children=[
+                    html.A(className='nav-link', href='dda', children=[
+                        DashIconify(icon="mdi:flask-outline",width=30,  height=30, rotate=0),
+                        'DDA data preparation'
+                    ])
+                ]),
+                html.Li(className='nav-item', children=[
                     html.A(className='nav-link', href='document', children=[
                         DashIconify(icon="basil:document-outline",width=30,  height=30, rotate=0),
                         'Documents'
@@ -70,6 +88,9 @@ layout = [
             ])
         ])])]),
     html.Div(className='content-container', children=[
+        html.Div(style={'textAlign': 'center', 'marginTop': '30px'}, children=[
+            html.Img(src='/assets/PRIME_logo_horizontal.png', style={'width': '50%'})
+        ]),
         html.H2('Welcome to YuLab Proteomics Data Analysis Platform', className='text-center',
                 style={'marginTop': '40px'},),
         html.Div(className='description-container',
@@ -78,7 +99,7 @@ layout = [
             html.P('This is a web-based platform for analyzing proteomics data.'),
             html.P('It provides a user-friendly interface for data exploration, processing, and visualization.'),
             html.P('You can upload your data, perform various analyses, and generate reports.'),
-            #html.Img(className='custom-image', src='/assets/overview.jpg',style={'marginTop': '40px'}),
+            html.Img(src='/assets/PRIME.png', style={'marginTop': '40px', 'maxWidth': '80%'}),
         ]),
     ])
 ]

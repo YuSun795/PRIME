@@ -28,7 +28,7 @@ layout = [
     html.Nav(className='navbar navbar-expand-md navbar-default', children=[
         html.Div(className='container-fluid', children=[
             html.A(className='navbar-brand',href='/', children=[
-                html.Img(className='custom-image', src='/assets/YuLabModern.png', height='50px')]),
+                html.Img(className='custom-image', src='/assets/PRIME_logo.png', height='50px')]),
         html.Div(id='navbar-collapse-856330', className='collapse navbar-collapse', children=[
             html.Ul(className='nav navbar-nav nav-underline', children=[
                 html.Li(className='nav-item', children=[
@@ -67,6 +67,24 @@ layout = [
                     ])
                 ]),
                 html.Li(className='nav-item', children=[
+                    html.A(className='nav-link', href='functional', children=[
+                        DashIconify(icon="mdi:chart-box-outline",width=30,  height=30, rotate=0),
+                        'Functional Profiling'
+                    ])
+                ]),
+                html.Li(className='nav-item', children=[
+                    html.A(className='nav-link', href='network', children=[
+                        DashIconify(icon="mdi:graph-outline",width=30,  height=30, rotate=0),
+                        'Protein Network'
+                    ])
+                ]),
+                html.Li(className='nav-item', children=[
+                    html.A(className='nav-link', href='dda', children=[
+                        DashIconify(icon="mdi:flask-outline",width=30,  height=30, rotate=0),
+                        'DDA data preparation'
+                    ])
+                ]),
+                html.Li(className='nav-item', children=[
                     html.A(className='nav-link', href='document', children=[
                         DashIconify(icon="basil:document-outline",width=30,  height=30, rotate=0),
                         'Documents'
@@ -84,7 +102,7 @@ layout = [
                                     id='upload-data',
                                     children=html.Div([
                                         "Please upload the DIA-NN Results:\n"
-                                        "1. report.stats.tsv\n"
+                                        "1. report.tsv or report.parquet\n"
                                         "2. report.unique_genes_matrix.tsv\n"
                                         "3. Annotation.csv\n"
                                         "Drag and Drop or ",
@@ -104,10 +122,22 @@ layout = [
                                 html.Div(id='output-data-upload'),
                         ])
                     ]), width=4),
-
-                    # Overall intensity box plot
                     dbc.Col(dbc.Card([
-                        dbc.CardHeader("Overall Intensity Distribution (Log10 Tranformed)"),
+                        dbc.CardHeader("Summary of Experimental Design"),
+                        dbc.CardBody([
+                            html.Div(id='experimental-design-summary')
+                        ])
+                    ]), width=4),
+                    dbc.Col(dbc.Card([
+                        dbc.CardHeader("Summary of Dataset"),
+                        dbc.CardBody([
+                            html.Div(id='dataset-summary')
+                        ])
+                    ]), width=4),
+                ], className='g-3 mb-4'),
+        dbc.Row([
+                    dbc.Col(dbc.Card([
+                        dbc.CardHeader("Overall Intensity Distribution (Log2 Transformed)"),
                         dbc.CardBody([
                             html.Div(
                                 "Please upload report.unique_genes_matrix.tsv for visualization",
@@ -120,7 +150,39 @@ layout = [
                                 config={'responsive': True}
                             )
                         ])
-                    ]), width=8),
+                    ]), width=12),
+                ], className='g-3 mb-4'),
+        dbc.Row([
+                    dbc.Col(dbc.Card([
+                        dbc.CardHeader("Specific Protein Profiling Plot (Peptide Level)"),
+                        dbc.CardBody([
+                            html.Label("Select Protein:", style={'fontWeight': 'bold', 'marginBottom': '8px'}),
+                            dcc.Dropdown(
+                                id='specific-protein-selector',
+                                options=[],
+                                value=None,
+                                clearable=False,
+                                searchable=True,
+                                style={'marginBottom': '10px'}
+                            ),
+                            dcc.Checklist(
+                                id='show-protein-intensities',
+                                options=[{'label': ' Show protein-level intensities', 'value': 'show'}],
+                                value=[],
+                                style={'marginBottom': '10px'}
+                            ),
+                            html.Div(
+                                "Please upload report.parquet for specific protein profiling",
+                                id='specific-protein-message',
+                                style={'fontSize': '14px', 'color': '#666', 'fontWeight': '500', 'marginBottom': '10px'}
+                            ),
+                            dcc.Graph(
+                                id='specific-protein-scatter',
+                                style={'height': '500px', 'width': '100%', 'display': 'none'},
+                                config={'responsive': True}
+                            )
+                        ])
+                    ]), width=12),
                 ], className='g-3 mb-4'),
         dbc.Row([
                     # report.stats.tsv Summary
@@ -128,7 +190,7 @@ layout = [
                         dbc.CardHeader("Report Stats Overview"),
                         dbc.CardBody([
                             html.Div(
-                                "Please upload report.stats.tsv for visualization",
+                                "Please upload report.tsv or report.parquet for visualization",
                                 id='report-stats-message',
                                 style={'fontSize': '14px', 'color': '#666', 'fontWeight': '500', 'marginBottom': '10px'}
                             ),
@@ -222,7 +284,11 @@ def parse_contents(contents, filename):
     try:
         if 'report.unique_genes_matrix.tsv' in filename :
             message = 'Unique Genes Matrix File Uploaded'
-        elif 'report.stats.tsv' in filename:
+        elif (
+            'report.stats.tsv' in filename.lower()
+            or filename.lower() == 'report.tsv'
+            or filename.lower().endswith('report.parquet')
+        ):
             message = 'Report File Uploaded'
         elif 'Annotation.csv' in filename or 'annotation.csv' in filename:
             message = 'Annotation File Uploaded'
@@ -242,11 +308,19 @@ def parse_contents(contents, filename):
 def checkbox_table(contents, filename):
     if contents is None:
         return html.Div("No file uploaded or no columns found.")
-    elif filename.lower() == 'report.stats.tsv' or 'report.stats.tsv' in filename.lower():
+    elif (
+        filename.lower() == 'report.tsv'
+        or filename.lower().endswith('report.parquet')
+        or filename.lower() == 'report.stats.tsv'
+        or 'report.stats.tsv' in filename.lower()
+    ):
         try:
             content_type, content_string = contents.split(',')
             decoded = base64.b64decode(content_string)
-            report_df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t')
+            if filename.lower().endswith('.parquet'):
+                report_df = pd.read_parquet(io.BytesIO(decoded))
+            else:
+                report_df = pd.read_csv(io.StringIO(decoded.decode('utf-8')), sep='\t')
             return dash_table.DataTable(
                 columns=[{'name': col, 'id': col} for col in report_df.columns],
                 data=report_df.head(500).to_dict('records'),
@@ -260,7 +334,435 @@ def checkbox_table(contents, filename):
         except Exception as e:
             return html.Div(f"Error parsing file: {str(e)}")
 
-    return html.Div("Please upload report.stats.tsv to preview the report file.", style={'color': '#666'})
+    return html.Div("Please upload report.tsv or report.parquet to preview the report file.", style={'color': '#666'})
+
+
+def _decode_upload_content(content):
+    if content is None:
+        return None
+
+    if isinstance(content, bytes):
+        return content
+
+    if not isinstance(content, str) or content.strip() == '':
+        return None
+
+    # Dash Upload normally sends data URLs: data:<mime>;base64,<payload>
+    payload = content.split(',', 1)[1] if ',' in content else content
+    try:
+        return base64.b64decode(payload)
+    except Exception:
+        # Fallback for edge cases where content is plain text rather than base64 payload.
+        if '\t' in payload or '\n' in payload:
+            return payload.encode('utf-8')
+        return None
+
+
+@callback(
+    Output('experimental-design-summary', 'children'),
+    Input('upload-data', 'contents'),
+    State('upload-data', 'filename')
+)
+def update_experimental_design_summary(contents, filenames):
+    if contents is None or filenames is None:
+        return html.Div("Please upload Annotation.csv to view experimental design summary", style={'color': '#666'})
+
+    if isinstance(contents, str):
+        contents = [contents]
+        filenames = [filenames]
+
+    annotation_content = None
+    annotation_filename = None
+    for c, n in zip(contents, filenames):
+        name = str(n).lower()
+        if 'annotation' in name:
+            annotation_content = c
+            annotation_filename = str(n)
+            break
+
+    if annotation_content is None or annotation_filename is None:
+        return html.Div("Please upload Annotation.csv to view experimental design summary", style={'color': '#666'})
+
+    try:
+        _, ann_content_string = annotation_content.split(',')
+        ann_decoded = base64.b64decode(ann_content_string)
+
+        if annotation_filename.lower().endswith('.csv'):
+            ann_df = pd.read_csv(io.StringIO(ann_decoded.decode('utf-8')))
+        elif annotation_filename.lower().endswith('.tsv') or annotation_filename.lower().endswith('.txt'):
+            ann_df = pd.read_csv(io.StringIO(ann_decoded.decode('utf-8')), sep='\t')
+        elif annotation_filename.lower().endswith('.xlsx') or annotation_filename.lower().endswith('.xls'):
+            ann_df = pd.read_excel(io.BytesIO(ann_decoded))
+        else:
+            return html.Div("Unsupported annotation file format", style={'color': '#b02a37'})
+
+        if ann_df.empty:
+            return html.Div("Annotation file is empty", style={'color': '#b02a37'})
+
+        run_col = 'Runs' if 'Runs' in ann_df.columns else ann_df.columns[0]
+        run_series = ann_df[run_col].astype(str).str.strip()
+        run_series = run_series[run_series != '']
+
+        if run_series.empty:
+            return html.Div("No run labels found in Annotation file", style={'color': '#b02a37'})
+
+        # Conditions: unique strings after '-' with trailing replicate suffix removed.
+        condition_series = run_series.str.split('-', n=1).str[-1]
+        condition_series = condition_series.str.replace(r'_R\d+.*$', '', regex=True).str.strip()
+        condition_count = int(condition_series[condition_series != ''].nunique())
+
+        # Biological replicates: largest number after '_R'.
+        bio_rep = pd.to_numeric(run_series.str.extract(r'_R(\d+)')[0], errors='coerce')
+        biological_replicates = int(bio_rep.max()) if bio_rep.notna().any() else 0
+
+        # Technical replicates: unique run IDs before '_R'.
+        technical_prefix = run_series.str.split('_R').str[0].str.strip()
+        technical_replicates = int(technical_prefix[technical_prefix != ''].nunique())
+
+        # Number of MS runs: number of rows in annotation.
+        ms_runs = int(ann_df.shape[0])
+
+        return html.Div([
+            html.P(f"Number of conditions: {condition_count}", style={'marginBottom': '6px'}),
+            html.P(f"Biological replicates: {biological_replicates}", style={'marginBottom': '6px'}),
+            html.P(f"Technical replicates: {technical_replicates}", style={'marginBottom': '6px'}),
+            html.P(f"Number of MS runs: {ms_runs}", style={'marginBottom': '0'})
+        ])
+    except Exception as e:
+        return html.Div(f"Error parsing Annotation file: {str(e)}", style={'color': '#b02a37'})
+
+
+@callback(
+    Output('dataset-summary', 'children'),
+    Input('upload-data', 'contents'),
+    State('upload-data', 'filename')
+)
+def update_dataset_summary(contents, filenames):
+    if contents is None or filenames is None:
+        return html.Div("Please upload report.parquet to view dataset summary", style={'color': '#666'})
+
+    if isinstance(contents, str):
+        contents = [contents]
+        filenames = [filenames]
+
+    report_content = None
+    report_filename = None
+    for c, n in zip(contents, filenames):
+        name = str(n).lower()
+        if name.endswith('report.parquet') or name == 'report.parquet':
+            report_content = c
+            report_filename = str(n)
+            break
+
+    if report_content is None:
+        return html.Div("Please upload report.parquet to view dataset summary", style={'color': '#666'})
+
+    try:
+        report_decoded = _decode_upload_content(report_content)
+        if report_decoded is None:
+            return html.Div("Uploaded report.parquet content is empty or invalid", style={'color': '#b02a37'})
+
+        report_df = pd.read_parquet(io.BytesIO(report_decoded))
+        if report_df.empty:
+            return html.Div("report.parquet is empty", style={'color': '#b02a37'})
+
+        protein_col = next((c for c in ['Protein IDs', 'Protein.Ids', 'Protein.Group', 'Protein.Groups'] if c in report_df.columns), None)
+        precursor_col = next((c for c in ['Precursor Id', 'Precursor.Id', 'Precursor', 'PrecursorId'] if c in report_df.columns), None)
+        intensity_col = next((c for c in ['Intensity', 'Precursor.Normalised', 'Precursor.Quantity', 'MS2.Quantity'] if c in report_df.columns), None)
+
+        missing_cols = []
+        if protein_col is None:
+            missing_cols.append('Protein IDs')
+        if precursor_col is None:
+            missing_cols.append('Precursor Id')
+        if intensity_col is None:
+            missing_cols.append('Intensity')
+
+        if missing_cols:
+            return html.Div(
+                f"Missing required columns in report.parquet: {', '.join(missing_cols)}",
+                style={'color': '#b02a37'}
+            )
+
+        unique_proteins = int(report_df[protein_col].astype(str).str.strip().replace('', np.nan).dropna().nunique())
+        unique_precursors = int(report_df[precursor_col].astype(str).str.strip().replace('', np.nan).dropna().nunique())
+        feature_count = int(report_df.shape[0])
+
+        intensity_series = pd.to_numeric(report_df[intensity_col], errors='coerce').dropna()
+        if intensity_series.empty:
+            intensity_text = 'No valid numeric intensity values'
+        else:
+            min_intensity = float(intensity_series.min())
+            max_intensity = float(intensity_series.max())
+            intensity_text = f"{min_intensity:,.3f} to {max_intensity:,.3f}"
+
+        return html.Div([
+            html.P(f"Number of proteins: {unique_proteins}", style={'marginBottom': '6px'}),
+            html.P(f"Number of precursor: {unique_precursors}", style={'marginBottom': '6px'}),
+            html.P(f"Number of features: {feature_count}", style={'marginBottom': '6px'}),
+            html.P(f"Intensity range: {intensity_text}", style={'marginBottom': '0'})
+        ])
+    except Exception as e:
+        return html.Div(f"Error parsing report.parquet: {str(e)}", style={'color': '#b02a37'})
+
+
+@callback(
+    [
+        Output('specific-protein-scatter', 'figure'),
+        Output('specific-protein-message', 'children'),
+        Output('specific-protein-scatter', 'style'),
+        Output('specific-protein-selector', 'options')
+    ],
+    Input('upload-data', 'contents'),
+    Input('specific-protein-selector', 'value'),
+    Input('show-protein-intensities', 'value'),
+    State('upload-data', 'filename')
+)
+def update_specific_protein_scatter(contents, selected_protein, show_intensities, filenames):
+    empty_fig = go.Figure()
+    empty_fig.update_layout(template='plotly_white', margin=dict(l=30, r=20, t=40, b=30))
+    hidden_style = {'height': '500px', 'width': '100%', 'display': 'none'}
+    shown_style = {'height': '500px', 'width': '100%', 'display': 'block'}
+    default_options = []
+
+    if contents is None or filenames is None:
+        return empty_fig, "Please upload report.parquet for specific protein profiling", hidden_style, default_options
+
+    if isinstance(contents, str):
+        contents = [contents]
+        filenames = [filenames]
+
+    report_content = None
+    report_filename = None
+    annotation_content = None
+    annotation_filename = None
+
+    for c, n in zip(contents, filenames):
+        lower_name = str(n).lower()
+        if lower_name == 'report.parquet' or lower_name.endswith('report.parquet'):
+            report_content = c
+            report_filename = str(n)
+        elif 'annotation' in lower_name:
+            annotation_content = c
+            annotation_filename = str(n)
+
+    if report_content is None or report_filename is None:
+        return empty_fig, "Please upload report.parquet for specific protein profiling", hidden_style, default_options
+
+    try:
+        decoded = _decode_upload_content(report_content)
+        if decoded is None:
+            return empty_fig, "Uploaded report.parquet content is empty or invalid", hidden_style, default_options
+
+        report_df = pd.read_parquet(io.BytesIO(decoded))
+        if report_df.empty:
+            return empty_fig, "report.parquet is empty", hidden_style, default_options
+
+        y_col = None
+        for col in ['Precursor.Normalized', 'Precursor.Normalised']:
+            if col in report_df.columns:
+                y_col = col
+                break
+
+        run_col = None
+        for col in ['Run', 'Runs', 'File.Name', 'FileName', 'Run.Name', 'Name']:
+            if col in report_df.columns:
+                run_col = col
+                break
+
+        protein_col = None
+        for col in ['Genes', 'Gene.Names', 'Protein IDs', 'Protein.Ids', 'Protein.Group', 'Protein.Groups']:
+            if col in report_df.columns:
+                protein_col = col
+                break
+
+        missing_cols = []
+        if y_col is None:
+            missing_cols.append('Precursor.Normalized')
+        if run_col is None:
+            missing_cols.append('Run')
+
+        if missing_cols:
+            return (
+                empty_fig,
+                f"Missing required columns in report.parquet: {', '.join(missing_cols)}",
+                hidden_style,
+                default_options
+            )
+
+        cols_to_include = [run_col, y_col]
+        if protein_col is not None:
+            cols_to_include.append(protein_col)
+        precursor_id_col = next((c for c in ['Precursor.Id', 'Precursor Id', 'PrecursorId'] if c in report_df.columns), None)
+        precursor_charge_col = next((c for c in ['Precursor.Charge', 'Precursor Charge', 'Charge'] if c in report_df.columns), None)
+        if precursor_id_col is not None:
+            cols_to_include.append(precursor_id_col)
+        if precursor_charge_col is not None:
+            cols_to_include.append(precursor_charge_col)
+        
+        # Detect PG.MaxLFQ column for protein intensity
+        pg_maxlfq_col = next((c for c in ['PG.MaxLFQ', 'PG.Quantity', 'Protein.Quantity'] if c in report_df.columns), None)
+        if pg_maxlfq_col is not None:
+            cols_to_include.append(pg_maxlfq_col)
+
+        plot_df = report_df[cols_to_include].copy()
+        plot_df[y_col] = pd.to_numeric(plot_df[y_col], errors='coerce')
+        plot_df = plot_df.dropna(subset=[y_col])
+
+        if precursor_id_col is not None and precursor_charge_col is not None:
+            plot_df['Precursor.Info'] = plot_df[precursor_id_col].astype(str) + ' (Z=' + plot_df[precursor_charge_col].astype(str) + ')'
+        elif precursor_id_col is not None:
+            plot_df['Precursor.Info'] = plot_df[precursor_id_col].astype(str)
+
+        if plot_df.empty:
+            return empty_fig, "No valid numeric values found in Precursor.Normalized", hidden_style, default_options
+
+        def _norm_run(v):
+            s = str(v).strip().split('\\')[-1]
+            if s.lower().endswith('.d'):
+                s = s[:-2]
+            return s
+
+        plot_df['RunLabel'] = plot_df[run_col].astype(str).map(_norm_run)
+
+        if annotation_content is not None and annotation_filename is not None:
+            try:
+                ann_decoded = _decode_upload_content(annotation_content)
+                if ann_decoded is not None:
+                    if annotation_filename.lower().endswith('.csv'):
+                        ann_df = pd.read_csv(io.StringIO(ann_decoded.decode('utf-8')))
+                    elif annotation_filename.lower().endswith('.tsv') or annotation_filename.lower().endswith('.txt'):
+                        ann_df = pd.read_csv(io.StringIO(ann_decoded.decode('utf-8')), sep='\t')
+                    elif annotation_filename.lower().endswith('.xlsx') or annotation_filename.lower().endswith('.xls'):
+                        ann_df = pd.read_excel(io.BytesIO(ann_decoded))
+                    else:
+                        ann_df = None
+
+                    if ann_df is not None and 'Runs' in ann_df.columns:
+                        ann_key_col = 'File Name' if 'File Name' in ann_df.columns else ann_df.columns[0]
+                        ann_key = ann_df[ann_key_col].astype(str).map(_norm_run)
+                        ann_map = dict(zip(ann_key, ann_df['Runs'].astype(str)))
+                        plot_df['RunLabel'] = plot_df['RunLabel'].map(ann_map).fillna(plot_df['RunLabel'])
+            except Exception:
+                pass
+
+        if protein_col is not None:
+            plot_df['ProteinLabel'] = plot_df[protein_col].astype(str).str.strip()
+            protein_values = sorted([p for p in plot_df['ProteinLabel'].unique() if p not in ['', 'nan', 'None']])
+            protein_options = [{'label': p, 'value': p} for p in protein_values]
+        else:
+            plot_df['ProteinLabel'] = 'Unknown'
+            protein_options = default_options
+
+        if protein_col is not None:
+            if not protein_options:
+                return empty_fig, "No valid protein labels found in report.parquet", hidden_style, default_options
+
+            option_values = [o['value'] for o in protein_options]
+            current_protein = selected_protein if selected_protein in option_values else option_values[0]
+            plot_df = plot_df[plot_df['ProteinLabel'] == current_protein]
+            if plot_df.empty:
+                return empty_fig, f"No values found for selected protein: {current_protein}", hidden_style, protein_options
+
+        # Apply log2 transformation
+        plot_df['DisplayValue'] = np.log2(plot_df[y_col] + 1)
+        
+        # Check if we should show protein intensities and if PG.MaxLFQ column exists
+        show_pg_maxlfq = 'show' in show_intensities and pg_maxlfq_col is not None
+        if show_pg_maxlfq:
+            plot_df['PG_DisplayValue'] = np.log2(pd.to_numeric(plot_df[pg_maxlfq_col], errors='coerce') + 1)
+        
+        # Create figure with lines and markers colored by precursor
+        fig = go.Figure()
+        
+        # Get unique precursors and create color map
+        if 'Precursor.Info' in plot_df.columns:
+            unique_precursors = sorted(plot_df['Precursor.Info'].unique())
+            colors = px.colors.qualitative.Plotly
+            if len(unique_precursors) > len(colors):
+                colors = colors * (len(unique_precursors) // len(colors) + 1)
+            color_map = {prec: colors[i % len(colors)] for i, prec in enumerate(unique_precursors)}
+            
+            # Get the run order from the original data (as it appears)
+            run_order = plot_df['RunLabel'].drop_duplicates()
+            run_order_dict = {run: i for i, run in enumerate(run_order)}
+            
+            # Add traces for each precursor
+            for precursor in unique_precursors:
+                prec_df = plot_df[plot_df['Precursor.Info'] == precursor].copy()
+                # Sort by the original run order to maintain sequence and avoid redundant lines
+                prec_df['run_index'] = prec_df['RunLabel'].map(run_order_dict)
+                prec_df = prec_df.sort_values('run_index').drop('run_index', axis=1)
+                
+                # If showing protein intensities, make precursor traces grey and transparent
+                if show_pg_maxlfq:
+                    trace_color = 'rgba(128, 128, 128, 0.3)'
+                    trace_opacity = 0.3
+                else:
+                    trace_color = color_map[precursor]
+                    trace_opacity = 0.8
+                
+                fig.add_trace(go.Scatter(
+                    x=prec_df['RunLabel'],
+                    y=prec_df['DisplayValue'],
+                    mode='lines+markers+text',
+                    name=precursor,
+                    line=dict(color=trace_color, width=2),
+                    marker=dict(size=8, opacity=trace_opacity),
+                    hovertemplate='<b>%{fullData.name}</b><br>Run: %{x}<br>Log2(Intensity): %{y:.3f}<extra></extra>',
+                    visible=True
+                ))
+            
+            # Add PG.MaxLFQ trace if checkbox is checked
+            if show_pg_maxlfq:
+                pg_df = plot_df[['RunLabel', 'PG_DisplayValue']].dropna(subset=['PG_DisplayValue']).copy()
+                pg_df['run_index'] = pg_df['RunLabel'].map(run_order_dict)
+                pg_df = pg_df.sort_values('run_index').drop('run_index', axis=1)
+                
+                fig.add_trace(go.Scatter(
+                    x=pg_df['RunLabel'],
+                    y=pg_df['PG_DisplayValue'],
+                    mode='lines+markers',
+                    name='Protein Intensity (PG.MaxLFQ)',
+                    line=dict(color='#dc2626', width=3),
+                    marker=dict(size=10, opacity=1.0, symbol='star'),
+                    hovertemplate='<b>Protein Intensity (PG.MaxLFQ)</b><br>Run: %{x}<br>Log2(Intensity): %{y:.3f}<extra></extra>',
+                    visible=True
+                ))
+        else:
+            # Fallback if Precursor.Info not available
+            fig = px.strip(
+                plot_df,
+                x='RunLabel',
+                y='DisplayValue',
+                hover_data={'ProteinLabel': True, 'RunLabel': True, 'DisplayValue': ':.3f'},
+                title=''
+            )
+            fig.update_traces(marker=dict(size=6, opacity=0.65, color='#2563eb'))
+        
+        fig.update_layout(
+            template='plotly_white',
+            xaxis_title='Run',
+            yaxis_title='Log2(Precursor.Normalized)',
+            margin=dict(l=40, r=20, t=120, b=100),
+            xaxis_tickangle=-30,
+            hovermode='closest',
+            showlegend=True,
+            legend=dict(
+                orientation='h',
+                yanchor='top',
+                y=-1,
+                xanchor='center',
+                x=0.5,
+                bgcolor='rgba(255, 255, 255, 0.8)',
+                bordercolor='rgba(0, 0, 0, 0.2)',
+                borderwidth=1
+            )
+        )
+
+        return fig, "", shown_style, protein_options
+    except Exception as e:
+        return empty_fig, f"Error parsing report.parquet: {str(e)}", hidden_style, default_options
 
 @callback(
     [
@@ -278,20 +780,27 @@ def update_report_stats_plots(contents, filenames):
     empty_prot = go.Figure()
 
     if contents is None or filenames is None:
-        return empty_prec, empty_prot, "Please upload report.stats.tsv for visualization", {'display': 'none'}
+        return empty_prec, empty_prot, "Please upload report.tsv or report.parquet for visualization", {'display': 'none'}
 
     if isinstance(contents, str):
         contents = [contents]
         filenames = [filenames]
 
     report_content = None
+    report_filename = None
     annotation_content = None
     annotation_filename = None
 
     for c, n in zip(contents, filenames):
         name = str(n).lower()
-        if name == 'report.stats.tsv' or 'report.stats.tsv' in name:
+        if (
+            name == 'report.tsv'
+            or name.endswith('report.parquet')
+            or name == 'report.stats.tsv'
+            or 'report.stats.tsv' in name
+        ):
             report_content = c
+            report_filename = str(n)
         elif 'annotation' in name:
             annotation_content = c
             annotation_filename = str(n)
@@ -300,45 +809,103 @@ def update_report_stats_plots(contents, filenames):
         return (
             empty_prec,
             empty_prot,
-            "Please upload report.stats.tsv for visualization",
+            "Please upload report.tsv or report.parquet for visualization",
             {'display': 'none'}
         )
 
     try:
-        _, report_content_string = report_content.split(',')
-        report_decoded = base64.b64decode(report_content_string)
-        report_df = pd.read_csv(io.StringIO(report_decoded.decode('utf-8')), sep='\t')
+        report_decoded = _decode_upload_content(report_content)
+        if report_decoded is None:
+            msg = (
+                "Uploaded report content is empty or incomplete. "
+                "This often happens when the file is too large for browser upload. "
+                "Please use report.parquet (recommended) or a smaller filtered report file."
+            )
+            return empty_prec, empty_prot, msg, {'display': 'none'}
+        if report_filename is not None and report_filename.lower().endswith('.parquet'):
+            report_df = pd.read_parquet(io.BytesIO(report_decoded))
+        else:
+            report_df = pd.read_csv(io.StringIO(report_decoded.decode('utf-8')), sep='\t')
 
-        required_cols = ['Precursors.Identified', 'Proteins.Identified']
+        required_cols = ['Protein.Q.Value', 'Proteotypic']
         missing = [c for c in required_cols if c not in report_df.columns]
         if missing:
-            msg = f"Missing columns in report.stats.tsv: {', '.join(missing)}"
+            msg = f"Missing columns in report file: {', '.join(missing)}"
             return empty_prec, empty_prot, msg, {'display': 'none'}
 
-        # Determine a row label column in report.stats.tsv
+        # Filter detailed report rows before computing run-level counts.
+        qvals = pd.to_numeric(report_df['Protein.Q.Value'], errors='coerce')
+
+        proteotypic_raw = report_df['Proteotypic']
+        if pd.api.types.is_numeric_dtype(proteotypic_raw):
+            proteotypic_mask = pd.to_numeric(proteotypic_raw, errors='coerce').fillna(0).eq(1)
+        else:
+            proteotypic_norm = proteotypic_raw.astype(str).str.strip().str.lower()
+            proteotypic_mask = proteotypic_norm.isin({'1', 'true', 't', 'yes'})
+
+        filtered_df = report_df[(qvals <= 0.01) & proteotypic_mask].copy()
+        if filtered_df.empty:
+            msg = "No rows pass filtering (Protein.Q.Value <= 0.01 and Proteotypic == 1)"
+            return empty_prec, empty_prot, msg, {'display': 'none'}
+
+        # Determine a row label column in report file.
         report_label_col = None
-        for col in ['Run', 'Runs', 'File.Name', 'FileName', 'Name']:
-            if col in report_df.columns:
+        for col in ['Run', 'Runs', 'File.Name', 'FileName', 'Run.Name', 'Name']:
+            if col in filtered_df.columns:
                 report_label_col = col
                 break
         if report_label_col is None:
-            report_label_col = report_df.columns[0]
+            msg = "Missing run label column in report file"
+            return empty_prec, empty_prot, msg, {'display': 'none'}
 
-        plot_df = report_df[[report_label_col, 'Precursors.Identified', 'Proteins.Identified']].copy()
+        precursor_col = None
+        for col in ['Precursor.Id', 'Precursor', 'PrecursorId', 'Modified.Sequence', 'Stripped.Sequence']:
+            if col in filtered_df.columns:
+                precursor_col = col
+                break
+
+        protein_col = None
+        for col in ['Protein.Group', 'Protein.Ids', 'Protein.Groups', 'Protein.Names', 'Genes', 'Gene.Names']:
+            if col in filtered_df.columns:
+                protein_col = col
+                break
+
+        if precursor_col is not None and protein_col is not None:
+            grouped = filtered_df.groupby(report_label_col, dropna=False)
+            plot_df = grouped.agg(
+                **{
+                    'Precursors.Identified': (precursor_col, lambda s: s.astype(str).nunique()),
+                    'Proteins.Identified': (protein_col, lambda s: s.astype(str).nunique())
+                }
+            ).reset_index()
+        elif 'Precursors.Identified' in filtered_df.columns and 'Proteins.Identified' in filtered_df.columns:
+            grouped = filtered_df.groupby(report_label_col, dropna=False)
+            plot_df = grouped[['Precursors.Identified', 'Proteins.Identified']].max().reset_index()
+        else:
+            msg = (
+                "Could not derive precursor/protein counts. "
+                "Expected detailed columns (e.g. Precursor.Id and Protein.Group) "
+                "or summary columns (Precursors.Identified and Proteins.Identified)."
+            )
+            return empty_prec, empty_prot, msg, {'display': 'none'}
 
         def _norm(v):
             s = str(v).strip()
             s = s.split('\\')[-1]
+            if s.lower().endswith('.d'):
+                s = s[:-2]
             return s
 
         plot_df['label_key'] = plot_df[report_label_col].astype(str).map(_norm)
         plot_df['Runs'] = plot_df['label_key']
+        run_order = None
 
         # If annotation is uploaded, map labels to annotation Runs
         if annotation_content is not None and annotation_filename is not None:
             try:
-                _, ann_content_string = annotation_content.split(',')
-                ann_decoded = base64.b64decode(ann_content_string)
+                ann_decoded = _decode_upload_content(annotation_content)
+                if ann_decoded is None:
+                    raise ValueError("Annotation content is empty or invalid")
                 if annotation_filename.lower().endswith('.csv'):
                     ann_df = pd.read_csv(io.StringIO(ann_decoded.decode('utf-8')))
                 elif annotation_filename.lower().endswith('.tsv') or annotation_filename.lower().endswith('.txt'):
@@ -349,14 +916,18 @@ def update_report_stats_plots(contents, filenames):
                     ann_df = None
 
                 if ann_df is not None and 'Runs' in ann_df.columns:
+                    run_order = ann_df['Runs'].astype(str).str.strip().tolist()
                     sample_col = None
-                    for col in ann_df.columns:
-                        if col == 'Runs':
-                            continue
-                        ann_keys = ann_df[col].astype(str).map(_norm)
-                        if ann_keys.isin(plot_df['label_key']).any():
-                            sample_col = col
-                            break
+                    if 'File Name' in ann_df.columns:
+                        sample_col = 'File Name'
+                    else:
+                        for col in ann_df.columns:
+                            if col == 'Runs':
+                                continue
+                            ann_keys = ann_df[col].astype(str).map(_norm)
+                            if ann_keys.isin(plot_df['label_key']).any():
+                                sample_col = col
+                                break
 
                     if sample_col is None:
                         sample_col = ann_df.columns[0]
@@ -368,6 +939,19 @@ def update_report_stats_plots(contents, filenames):
 
                 # Clean x-axis labels for bar plots.
                 plot_df['Runs'] = plot_df['Runs'].astype(str).str.replace('\\', '', regex=False).str.strip()
+
+        # Clean x-axis labels for bar plots.
+        plot_df['Runs'] = plot_df['Runs'].astype(str).str.replace('\\', '', regex=False).str.strip()
+
+        # Use Annotation.csv Runs values and order on x-axis when available.
+        if run_order:
+            clean_order = [str(v).strip().replace('\\', '') for v in run_order if str(v).strip() != '']
+            clean_order = list(dict.fromkeys(clean_order))
+            if clean_order:
+                unmatched = [v for v in plot_df['Runs'].tolist() if v not in clean_order]
+                category_order = clean_order + list(dict.fromkeys(unmatched))
+                plot_df['Runs'] = pd.Categorical(plot_df['Runs'], categories=category_order, ordered=True)
+                plot_df = plot_df.sort_values('Runs')
 
         plot_df['Precursors.Identified'] = pd.to_numeric(plot_df['Precursors.Identified'], errors='coerce').fillna(0)
         plot_df['Proteins.Identified'] = pd.to_numeric(plot_df['Proteins.Identified'], errors='coerce').fillna(0)
@@ -406,7 +990,7 @@ def update_report_stats_plots(contents, filenames):
 
         return prec_fig, prot_fig, "", {'display': 'flex'}
     except Exception as e:
-        msg = f"Error parsing report.stats.tsv: {str(e)}"
+        msg = f"Error parsing report file: {str(e)}"
         return empty_prec, empty_prot, msg, {'display': 'none'}
 
 
@@ -457,8 +1041,25 @@ def update_overall_intensity_boxplot(contents, filenames):
             fig.update_layout(template='plotly_white', margin=dict(l=30, r=20, t=40, b=30))
             return fig, "No numeric intensity values found in report.unique_genes_matrix.tsv", hidden_style
 
-        # log10 transform with pseudocount
-        long_df['Log10Intensity'] = np.log10(long_df['Intensity'].clip(lower=0) + 1)
+        # Keep original intensities and render with a fixed log2 transform.
+        long_df['Intensity'] = pd.to_numeric(long_df['Intensity'], errors='coerce')
+        long_df = long_df.dropna(subset=['Intensity'])
+
+        if long_df.empty:
+            fig = go.Figure()
+            fig.update_layout(template='plotly_white', margin=dict(l=30, r=20, t=40, b=30))
+            return fig, "No numeric intensity values found in report.unique_genes_matrix.tsv", hidden_style
+
+        y_col = 'DisplayValue'
+        y_axis_title = 'Log2(Intensities)'
+        hover_label = 'Log2(Intensities)'
+        long_df = long_df[long_df['Intensity'] >= 0]
+        long_df['DisplayValue'] = np.log2(long_df['Intensity'] + 1)
+
+        if long_df.empty:
+            fig = go.Figure()
+            fig.update_layout(template='plotly_white', margin=dict(l=30, r=20, t=40, b=30))
+            return fig, "No valid non-negative intensity values found for log2 transformation", hidden_style
 
         # Clean run labels
         long_df['Run'] = long_df['Run'].astype(str).str.split('\\').str[-1].str.replace('\\', '', regex=False).str.strip()
@@ -504,15 +1105,19 @@ def update_overall_intensity_boxplot(contents, filenames):
         fig = px.box(
             long_df,
             x='Run',
-            y='Log10Intensity',
+            y=y_col,
             color='BaitProtein',
             points=False,
             title=''
         )
+        fig.update_traces(
+            customdata=long_df[['Intensity']].to_numpy(),
+            hovertemplate=f'Run: %{{x}}<br>Original intensity: %{{customdata[0]:,.3f}}<br>{hover_label}: %{{y:.3f}}<extra></extra>'
+        )
         fig.update_layout(
             template='plotly_white',
             xaxis_title='Run',
-            yaxis_title='log10(Intensity + 1)',
+            yaxis_title=y_axis_title,
             legend_title='Bait Protein',
             margin=dict(l=40, r=20, t=60, b=90),
             xaxis_tickangle=-30

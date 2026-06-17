@@ -18,7 +18,7 @@ layout = [
     html.Nav(className='navbar navbar-expand-md navbar-default', children=[
         html.Div(className='container-fluid', children=[
             html.A(className='navbar-brand',href='/', children=[
-                html.Img(className='custom-image', src='/assets/YuLabModern.png', height='50px')]),
+                html.Img(className='custom-image', src='/assets/PRIME_logo.png', height='50px')]),
         html.Div(id='navbar-collapse-856330', className='collapse navbar-collapse', children=[
             html.Ul(className='nav navbar-nav nav-underline', children=[
                 html.Li(className='nav-item', children=[
@@ -54,6 +54,24 @@ layout = [
                     html.A(className='nav-link', href='results', children=[
                         DashIconify(icon="stash:search-results-solid",width=30,  height=30, rotate=0),
                         'Show Results'
+                    ])
+                ]),
+                html.Li(className='nav-item', children=[
+                    html.A(className='nav-link', href='functional', children=[
+                        DashIconify(icon="mdi:chart-box-outline",width=30,  height=30, rotate=0),
+                        'Functional Profiling'
+                    ])
+                ]),
+                html.Li(className='nav-item', children=[
+                    html.A(className='nav-link', href='network', children=[
+                        DashIconify(icon="mdi:graph-outline",width=30,  height=30, rotate=0),
+                        'Protein Network'
+                    ])
+                ]),
+                html.Li(className='nav-item', children=[
+                    html.A(className='nav-link', href='dda', children=[
+                        DashIconify(icon="mdi:flask-outline",width=30,  height=30, rotate=0),
+                        'DDA data preparation'
                     ])
                 ]),
                 html.Li(className='nav-item', children=[
