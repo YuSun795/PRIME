@@ -1,5 +1,3 @@
-library(stringr)
-library(readr)
 library(MSstats)
 
 parse_cli_args <- function() {
@@ -41,7 +39,7 @@ map_log_trans <- function(log_choice) {
 	if (lc %in% c("none", "false", "no")) {
 		return(FALSE)
 	}
-	stop(str_c("Unsupported log transformation: ", log_choice))
+	stop(paste0("Unsupported log transformation: ", log_choice))
 }
 
 map_normalization <- function(norm_choice) {
@@ -58,7 +56,7 @@ map_normalization <- function(norm_choice) {
 	if (nc %in% c("global_standards", "globalstandards")) {
 		return("globalStandards")
 	}
-	stop(str_c("Unsupported normalization method: ", norm_choice))
+	stop(paste0("Unsupported normalization method: ", norm_choice))
 }
 
 map_feature_subset <- function(feature_choice) {
@@ -72,7 +70,7 @@ map_feature_subset <- function(feature_choice) {
 	if (fc == "remove_uninformative_outliers") {
 		return("highQuality")
 	}
-	stop(str_c("Unsupported feature selection: ", feature_choice))
+	stop(paste0("Unsupported feature selection: ", feature_choice))
 }
 
 filter_runs_by_missingness <- function(raw_df, threshold = 0.5) {
@@ -83,17 +81,12 @@ filter_runs_by_missingness <- function(raw_df, threshold = 0.5) {
 		return(raw_df)
 	}
 
-	missing_by_run <- tapply(
-		is.na(raw_df[[intensity_col]]),
-		raw_df[[run_col]],
-		mean,
-		simplify = TRUE
-	)
-	keep_runs <- names(missing_by_run)[missing_by_run <= threshold]
 	run_levels <- unique(raw_df[[run_col]])
+	miss_rate_by_run <- tapply(is.na(raw_df[[intensity_col]]), raw_df[[run_col]], mean)
+	keep_runs <- names(miss_rate_by_run)[miss_rate_by_run <= threshold]
 
 	filtered <- raw_df[raw_df[[run_col]] %in% keep_runs, , drop = FALSE]
-	message(str_c("Run filtering: kept ", length(unique(filtered[[run_col]])), " / ", length(run_levels), " runs (threshold=", threshold, ")"))
+	message(paste0("Run filtering: kept ", length(unique(filtered[[run_col]])), " / ", length(run_levels), " runs (threshold=", threshold, ")"))
 	filtered
 }
 
@@ -114,12 +107,12 @@ output_file <- get_param(params, "outputFile", "Protein_level_DDA_results.csv")
 
 input_path <- if (root_dir == "") input_file else file.path(root_dir, input_file)
 if (!file.exists(input_path)) {
-	stop(str_c("Input file not found: ", input_path))
+	stop(paste0("Input file not found: ", input_path))
 }
 
-message(str_c("Using MSstats input: ", input_path))
+message(paste0("Using MSstats input: ", input_path))
 
-raw <- read_csv(input_path, na = c("", "NA", "0"), show_col_types = FALSE)
+raw <- read.csv(input_path, na.strings = c("", "NA", "0"), check.names = FALSE, stringsAsFactors = FALSE)
 
 if ("ProteinName" %in% names(raw)) {
 	raw$ProteinName <- factor(raw$ProteinName)
@@ -175,14 +168,18 @@ setwd(tmp_dir)
 
 message("Running MSstats::dataProcess with selected parameters...")
 processed_data <- do.call(dataProcess, dp_args)
+rm(raw)
+invisible(gc())
 
 prot_level_file <- processed_data$ProteinLevelData
 if (is.null(prot_level_file)) {
 	stop("MSstats::dataProcess did not return ProteinLevelData.")
 }
+rm(processed_data)
+invisible(gc())
 
 output_path <- if (root_dir == "") output_file else file.path(root_dir, output_file)
 write.csv(prot_level_file, output_path, row.names = FALSE)
 
-message(str_c("Done. Output written to: ", output_path))
+message(paste0("Done. Output written to: ", output_path))
 

@@ -1,4 +1,5 @@
 import base64
+import binascii
 import csv
 import os
 import shutil
@@ -6,7 +7,12 @@ import subprocess
 import tempfile
 import time
 import uuid
+try:
+    import resource
+except Exception:
+    resource = None
 import dash
+import pandas as pd
 from dash import html, dcc, dash_table, callback, Output, Input, State
 from dash.exceptions import PreventUpdate
 import dash_bootstrap_components as dbc
@@ -17,97 +23,167 @@ dash.register_page(__name__, path='/dda')
 
 # In-memory task registry for long-running DDA processing jobs.
 PROCESS_TASKS = {}
-PREVIEW_ROW_LIMIT = 10
-ERROR_LOG_TAIL_BYTES = 4096
+STANDARDS_CACHE = {}
+MAX_STANDARDS_OPTIONS = max(100, int(os.getenv('DDA_MAX_STANDARDS_OPTIONS', '3000')))
+MAX_UPLOAD_SIZE_MB = max(1, int(os.getenv('DDA_MAX_UPLOAD_MB', '512')))
+MAX_CONCURRENT_DDA_JOBS = max(1, int(os.getenv('DDA_MAX_CONCURRENT_JOBS', '1')))
+MAX_STANDARDS_CACHE_ENTRIES = max(1, int(os.getenv('DDA_MAX_STANDARDS_CACHE_ENTRIES', '6')))
 
 
-def cleanup_temp_dir(temp_dir):
-    if temp_dir and os.path.isdir(temp_dir):
-        shutil.rmtree(temp_dir, ignore_errors=True)
+def _upload_size_too_large(file_path):
+    if not file_path or not os.path.exists(file_path):
+        return False
+    max_bytes = MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    return os.path.getsize(file_path) > max_bytes
 
 
-def write_uploaded_msstats_to_temp(contents, filename):
-    if contents is None:
-        return None, None, 'No file uploaded yet.'
+def _estimate_payload_size_bytes(contents):
+    if not contents:
+        return 0
 
-    if not filename or str(filename).lower() != 'msstats.csv':
-        return None, None, 'Please upload a file named msstats.csv.'
+    payload = contents.split(',', 1)[1] if ',' in contents else contents
+    if not payload:
+        return 0
+
+    payload_length = len(payload)
+    padding = 0
+    if payload.endswith('=='):
+        padding = 2
+    elif payload.endswith('='):
+        padding = 1
+
+    return max(0, ((payload_length * 3) // 4) - padding)
+
+
+def _decode_payload_to_file(contents, destination_path, chunk_chars=4 * 1024 * 1024):
+    payload = contents.split(',', 1)[1] if ',' in contents else contents
+    if payload is None:
+        raise ValueError('Missing upload payload.')
+
+    remainder = ''
+    with open(destination_path, 'wb') as f:
+        for start in range(0, len(payload), chunk_chars):
+            segment = remainder + payload[start:start + chunk_chars]
+            usable_length = len(segment) - (len(segment) % 4)
+            if usable_length > 0:
+                decoded = base64.b64decode(segment[:usable_length], validate=True)
+                f.write(decoded)
+            remainder = segment[usable_length:]
+
+        if remainder:
+            padded = remainder + ('=' * ((4 - (len(remainder) % 4)) % 4))
+            decoded = base64.b64decode(padded, validate=True)
+            f.write(decoded)
+
+
+def _cleanup_standards_cache(upload_dir):
+    if not upload_dir:
+        return
+
+    keys_to_remove = []
+    for key in STANDARDS_CACHE:
+        cached_path = key[0]
+        if cached_path.startswith(upload_dir):
+            keys_to_remove.append(key)
+
+    for key in keys_to_remove:
+        STANDARDS_CACHE.pop(key, None)
+
+
+def _read_unique_standards(upload_path, source_col):
+    unique_values = set()
+    truncated = False
+
+    with open(upload_path, 'r', encoding='utf-8', errors='replace', newline='') as f:
+        reader = csv.DictReader(f)
+        if not reader.fieldnames or source_col not in reader.fieldnames:
+            raise KeyError(source_col)
+
+        for row in reader:
+            value = row.get(source_col)
+            if value is None:
+                continue
+            value = str(value).strip()
+            if value == '':
+                continue
+
+            unique_values.add(value)
+            if len(unique_values) > MAX_STANDARDS_OPTIONS:
+                truncated = True
+                break
+
+    return sorted(unique_values)[:MAX_STANDARDS_OPTIONS], truncated
+
+
+def _build_memory_limiter():
+    if os.name != 'posix' or resource is None:
+        return None
 
     try:
-        payload = contents.split(',', 1)[1] if ',' in contents else contents
-        decoded = base64.b64decode(payload)
-    except Exception as exc:
-        return None, None, f'Error decoding uploaded CSV: {str(exc)}'
+        max_memory_mb = int(os.getenv('DDA_R_MAX_MEMORY_MB', '0'))
+    except Exception:
+        max_memory_mb = 0
 
-    temp_dir = tempfile.mkdtemp(prefix='dda_upload_')
-    input_path = os.path.join(temp_dir, 'msstats.csv')
-    with open(input_path, 'wb') as file_handle:
-        file_handle.write(decoded)
+    if max_memory_mb <= 0:
+        return None
 
-    upload_info = {
-        'temp_dir': temp_dir,
-        'input_path': input_path,
-        'size_bytes': len(decoded),
-    }
-    return upload_info, input_path, None
+    max_bytes = max_memory_mb * 1024 * 1024
+
+    def _limit_process_memory():
+        try:
+            resource.setrlimit(resource.RLIMIT_AS, (max_bytes, max_bytes))
+        except Exception:
+            pass
+        try:
+            resource.setrlimit(resource.RLIMIT_DATA, (max_bytes, max_bytes))
+        except Exception:
+            pass
+
+    return _limit_process_memory
 
 
-def read_log_tail(file_path, max_bytes=ERROR_LOG_TAIL_BYTES):
+def _read_file_tail(file_path, max_bytes=8000):
+    """Read at most the tail of a text file to keep error handling memory-safe."""
     if not file_path or not os.path.exists(file_path):
         return ''
 
-    with open(file_path, 'rb') as file_handle:
-        file_handle.seek(0, os.SEEK_END)
-        file_size = file_handle.tell()
-        file_handle.seek(max(0, file_size - max_bytes))
-        content = file_handle.read().decode('utf-8', errors='replace').strip()
-
-    if file_size > max_bytes:
-        return f'...{content}'
-    return content
-
-
-def build_csv_preview(file_path, filename, max_rows=PREVIEW_ROW_LIMIT):
-    with open(file_path, 'r', encoding='utf-8-sig', newline='') as file_handle:
-        reader = csv.DictReader(file_handle)
-        columns = reader.fieldnames or []
-        rows = []
-        for _, row in zip(range(max_rows), reader):
-            rows.append({column: row.get(column, '') for column in columns})
-
-    if not columns:
-        return html.Div('Uploaded msstats.csv does not contain a header row.', style={'color': '#b02a37'})
-
-    if not rows:
-        return html.Div('Uploaded msstats.csv is empty.', style={'color': '#b02a37'})
-
-    return html.Div([
-        html.Div(f'Showing top {max_rows} rows of {filename}', style={'fontWeight': '600', 'marginBottom': '8px'}),
-        dash_table.DataTable(
-            columns=[{'name': column, 'id': column} for column in columns],
-            data=rows,
-            page_size=max_rows,
-            style_table={'overflowX': 'auto'},
-            style_cell={'textAlign': 'left', 'fontSize': '12px', 'padding': '8px'},
-            style_header={'fontWeight': 'bold', 'backgroundColor': '#f8f9fa'}
-        )
-    ])
+    try:
+        with open(file_path, 'rb') as f:
+            f.seek(0, os.SEEK_END)
+            file_size = f.tell()
+            start = max(0, file_size - max_bytes)
+            f.seek(start)
+            data = f.read().decode('utf-8', errors='replace')
+            return data.strip()
+    except Exception:
+        return ''
 
 
-def load_unique_column_values(file_path, column_name):
-    with open(file_path, 'r', encoding='utf-8-sig', newline='') as file_handle:
-        reader = csv.DictReader(file_handle)
-        columns = reader.fieldnames or []
-        if column_name not in columns:
-            return None
+def _count_active_tasks_and_cleanup_finished():
+    active_count = 0
+    finished_task_ids = []
 
-        unique_values = set()
-        for row in reader:
-            value = str(row.get(column_name, '') or '').strip()
-            if value:
-                unique_values.add(value)
+    for existing_task_id, task in list(PROCESS_TASKS.items()):
+        process = task.get('process')
+        if process is None:
+            finished_task_ids.append(existing_task_id)
+            continue
 
-    return sorted(unique_values)
+        if process.poll() is None:
+            active_count += 1
+            continue
+
+        try:
+            task['stdout_handle'].close()
+            task['stderr_handle'].close()
+        except Exception:
+            pass
+        finished_task_ids.append(existing_task_id)
+
+    for finished_task_id in finished_task_ids:
+        PROCESS_TASKS.pop(finished_task_id, None)
+
+    return active_count
 
 
 layout = [
@@ -206,8 +282,7 @@ layout = [
                         multiple=False
                     ),
                     html.Div(id='dda-upload-preview', style={'marginTop': '12px'})
-                ]),
-                dcc.Store(id='dda-upload-temp-file')
+                ])
             ]), width=12)
         ], className='g-3 mb-4'),
         dbc.Row([
@@ -348,6 +423,9 @@ layout = [
                         ]
                     ),
                     dcc.Store(id='dda-result-path'),
+                    dcc.Store(id='dda-upload-path'),
+                    dcc.Store(id='dda-upload-dir'),
+                    dcc.Store(id='dda-upload-error'),
                     dcc.Store(id='dda-task-id'),
                     dcc.Interval(id='dda-progress-interval', interval=1000, n_intervals=0, disabled=True),
                     dcc.Download(id='dda-download-result')
@@ -359,28 +437,88 @@ layout = [
 
 
 @callback(
-    Output('dda-upload-preview', 'children'),
-    Output('dda-upload-temp-file', 'data'),
+    Output('dda-upload-path', 'data'),
+    Output('dda-upload-dir', 'data'),
+    Output('dda-upload-error', 'data'),
     Input('upload-data-dda-placeholder', 'contents'),
     State('upload-data-dda-placeholder', 'filename'),
-    State('dda-upload-temp-file', 'data')
+    State('dda-upload-dir', 'data')
 )
-def preview_msstats_upload(contents, filename, existing_upload_info):
+def persist_uploaded_msstats(contents, filename, previous_upload_dir):
+    if previous_upload_dir:
+        shutil.rmtree(previous_upload_dir, ignore_errors=True)
+        _cleanup_standards_cache(previous_upload_dir)
+
     if contents is None:
-        return html.Div('No file uploaded yet.', style={'color': '#666'}), None
+        return None, None, None
 
-    cleanup_temp_dir((existing_upload_info or {}).get('temp_dir'))
+    if not filename or str(filename).lower() != 'msstats.csv':
+        return None, None, 'Please upload a file named msstats.csv.'
 
-    upload_info, input_path, error_message = write_uploaded_msstats_to_temp(contents, filename)
-    if error_message:
-        return html.Div(error_message, style={'color': '#b02a37'}), None
+    estimated_size_bytes = _estimate_payload_size_bytes(contents)
+    if estimated_size_bytes > (MAX_UPLOAD_SIZE_MB * 1024 * 1024):
+        return None, None, f'Uploaded file is too large (> {MAX_UPLOAD_SIZE_MB} MB).'
+
+    upload_dir = tempfile.mkdtemp(prefix='dda_upload_')
+    upload_path = os.path.join(upload_dir, 'msstats.csv')
+    try:
+        _decode_payload_to_file(contents, upload_path)
+    except (binascii.Error, ValueError):
+        shutil.rmtree(upload_dir, ignore_errors=True)
+        return None, None, 'Unable to decode uploaded file. Please re-export msstats.csv and try again.'
+    except Exception:
+        shutil.rmtree(upload_dir, ignore_errors=True)
+        return None, None, 'Unexpected upload error while storing msstats.csv.'
+
+    if _upload_size_too_large(upload_path):
+        shutil.rmtree(upload_dir, ignore_errors=True)
+        return None, None, f'Uploaded file is too large (> {MAX_UPLOAD_SIZE_MB} MB).'
+
+    return upload_path, upload_dir, None
+
+
+@callback(
+    Output('dda-upload-preview', 'children'),
+    Input('dda-upload-path', 'data'),
+    State('upload-data-dda-placeholder', 'filename'),
+    State('dda-upload-error', 'data')
+)
+def preview_msstats_upload(upload_path, filename, upload_error):
+    if upload_error:
+        return html.Div(upload_error, style={'color': '#b02a37'})
+
+    if upload_path is None:
+        return html.Div('No file uploaded yet.', style={'color': '#666'})
+
+    if not filename or str(filename).lower() != 'msstats.csv':
+        return html.Div('Please upload a file named msstats.csv.', style={'color': '#b02a37'})
+
+    if _upload_size_too_large(upload_path):
+        return html.Div(
+            f'Uploaded file is too large (> {MAX_UPLOAD_SIZE_MB} MB). Please reduce file size before processing.',
+            style={'color': '#b02a37'}
+        )
 
     try:
-        preview = build_csv_preview(input_path, filename)
-    except Exception as exc:
-        return html.Div(f'Error reading uploaded CSV: {str(exc)}', style={'color': '#b02a37'}), None
+        df = pd.read_csv(upload_path, nrows=10)
+    except Exception as e:
+        return html.Div(f'Error reading uploaded CSV: {str(e)}', style={'color': '#b02a37'})
 
-    return preview, upload_info
+    if df.empty:
+        return html.Div('Uploaded msstats.csv is empty.', style={'color': '#b02a37'})
+
+    preview_df = df
+    return html.Div([
+        html.Div(f'Showing top 10 rows of {filename}', style={'fontWeight': '600', 'marginBottom': '8px'}),
+        dash_table.DataTable(
+            columns=[{'name': c, 'id': c} for c in preview_df.columns],
+            data=preview_df.to_dict('records'),
+            page_size=10,
+            style_table={'overflowX': 'auto'},
+            style_cell={'textAlign': 'left', 'fontSize': '12px', 'padding': '8px'},
+            style_header={'fontWeight': 'bold', 'backgroundColor': '#f8f9fa'}
+        )
+    ])
 
 
 @callback(
@@ -398,30 +536,58 @@ def toggle_global_standards_options(normalization_method):
     Output('dda-standards-selection', 'options'),
     Output('dda-standards-selection', 'placeholder'),
     Output('dda-standards-selection-message', 'children'),
-    Input('dda-upload-temp-file', 'data'),
+    Input('dda-upload-path', 'data'),
+    State('upload-data-dda-placeholder', 'filename'),
+    State('dda-upload-error', 'data'),
     Input('dda-normalization-method', 'value'),
     Input('dda-standards-type', 'value')
 )
-def update_standards_selection(upload_info, normalization_method, standards_type):
+def update_standards_selection(upload_path, filename, upload_error, normalization_method, standards_type):
     if normalization_method != 'global_standards':
         return [], 'Select standards', ''
 
-    if not upload_info or not upload_info.get('input_path'):
+    if upload_error:
+        return [], 'Upload msstats.csv to load standards', upload_error
+
+    if upload_path is None or not filename or str(filename).lower() != 'msstats.csv':
         return [], 'Upload msstats.csv to load standards', 'Please upload a file named msstats.csv.'
 
-    try:
-        input_path = upload_info['input_path']
-        source_col = 'ProteinName' if standards_type == 'proteins' else 'PeptideSequence'
-        unique_values = load_unique_column_values(input_path, source_col)
-    except Exception as exc:
-        return [], 'Unable to read msstats.csv', f'Error reading uploaded CSV: {str(exc)}'
+    if _upload_size_too_large(upload_path):
+        return [], 'File too large for standards extraction', f'File exceeds {MAX_UPLOAD_SIZE_MB} MB limit.'
 
-    if unique_values is None:
-        return [], f"Column '{source_col}' not found", f"Required column '{source_col}' was not found in msstats.csv."
+    source_col = 'ProteinName' if standards_type == 'proteins' else 'PeptideSequence'
+    try:
+        stat = os.stat(upload_path)
+    except Exception as e:
+        return [], 'Unable to read msstats.csv', f'Error reading uploaded CSV: {str(e)}'
+
+    cache_key = (upload_path, source_col, stat.st_mtime_ns, stat.st_size)
+    cached = STANDARDS_CACHE.get(cache_key)
+
+    if cached is not None:
+        unique_values, truncated = cached
+    else:
+        try:
+            unique_values, truncated = _read_unique_standards(upload_path, source_col)
+        except KeyError:
+            return [], f"Column '{source_col}' not found", f"Required column '{source_col}' was not found in msstats.csv."
+        except Exception as e:
+            return [], 'Unable to load standards', f'Error parsing standards column: {str(e)}'
+
+        STANDARDS_CACHE[cache_key] = (unique_values, truncated)
+        while len(STANDARDS_CACHE) > MAX_STANDARDS_CACHE_ENTRIES:
+            STANDARDS_CACHE.pop(next(iter(STANDARDS_CACHE)), None)
 
     options = [{'label': v, 'value': v} for v in unique_values]
 
     label = 'proteins' if standards_type == 'proteins' else 'peptides'
+    if truncated:
+        return (
+            options,
+            f'Select {label} (first {MAX_STANDARDS_OPTIONS})',
+            f"Loaded first {MAX_STANDARDS_OPTIONS} unique {label} from {source_col} to keep memory usage bounded."
+        )
+
     return options, f'Select {label}', f'{len(options)} {label} loaded from {source_col}.'
 
 
@@ -450,7 +616,7 @@ def toggle_top_n_container(feature_selection):
     Output('dda-task-id', 'data'),
     Input('dda-run-processing', 'n_clicks'),
     Input('dda-progress-interval', 'n_intervals'),
-    State('dda-upload-temp-file', 'data'),
+    State('dda-upload-path', 'data'),
     State('upload-data-dda-placeholder', 'filename'),
     State('dda-log-transformation', 'value'),
     State('dda-normalization-method', 'value'),
@@ -466,7 +632,7 @@ def toggle_top_n_container(feature_selection):
 def run_or_poll_dda_processing(
     n_clicks,
     n_intervals,
-    upload_info,
+    upload_path,
     filename,
     log_transformation,
     normalization_method,
@@ -493,9 +659,45 @@ def run_or_poll_dda_processing(
         if not n_clicks:
             raise PreventUpdate
 
-        if not upload_info or not upload_info.get('input_path') or not filename or str(filename).lower() != 'msstats.csv':
+        active_task_count = _count_active_tasks_and_cleanup_finished()
+        if active_task_count >= MAX_CONCURRENT_DDA_JOBS:
+            return (
+                html.Div(
+                    f'Another DDA processing job is already running. This server allows up to {MAX_CONCURRENT_DDA_JOBS} concurrent DDA job(s). Please wait and try again.',
+                    style={'color': '#b02a37'}
+                ),
+                None,
+                hidden_download,
+                hidden_progress,
+                0,
+                '0%',
+                'warning',
+                True,
+                True,
+                True,
+                0,
+                None
+            )
+
+        if upload_path is None or not filename or str(filename).lower() != 'msstats.csv':
             return (
                 html.Div('Please upload a file named msstats.csv.', style={'color': '#b02a37'}),
+                None,
+                hidden_download,
+                hidden_progress,
+                0,
+                '0%',
+                'info',
+                True,
+                True,
+                True,
+                0,
+                None
+            )
+
+        if _upload_size_too_large(upload_path):
+            return (
+                html.Div(f'Input file exceeds {MAX_UPLOAD_SIZE_MB} MB limit. Please process a smaller dataset.', style={'color': '#b02a37'}),
                 None,
                 hidden_download,
                 hidden_progress,
@@ -525,11 +727,13 @@ def run_or_poll_dda_processing(
                 None
             )
 
-        input_path = upload_info['input_path']
-        temp_dir = upload_info['temp_dir']
-        if not os.path.exists(input_path):
+        temp_dir = tempfile.mkdtemp(prefix='dda_process_')
+        input_path = os.path.join(temp_dir, 'msstats.csv')
+        try:
+            shutil.copy2(upload_path, input_path)
+        except Exception as e:
             return (
-                html.Div('Uploaded msstats.csv is no longer available. Please upload it again.', style={'color': '#b02a37'}),
+                html.Div(f'Unable to prepare input file: {str(e)}', style={'color': '#b02a37'}),
                 None,
                 hidden_download,
                 hidden_progress,
@@ -586,13 +790,25 @@ def run_or_poll_dda_processing(
             'outputFile=Protein_level_DDA_results.csv'
         ]
 
+        stdout_path = os.path.join(temp_dir, 'r_stdout.log')
+        stderr_path = os.path.join(temp_dir, 'r_stderr.log')
+
         try:
-            stdout_path = os.path.join(temp_dir, 'dda_stdout.log')
-            stderr_path = os.path.join(temp_dir, 'dda_stderr.log')
             stdout_handle = open(stdout_path, 'w', encoding='utf-8')
             stderr_handle = open(stderr_path, 'w', encoding='utf-8')
-            process = subprocess.Popen(cmd, stdout=stdout_handle, stderr=stderr_handle, text=True)
+            process = subprocess.Popen(
+                cmd,
+                stdout=stdout_handle,
+                stderr=stderr_handle,
+                text=True,
+                preexec_fn=_build_memory_limiter()
+            )
         except Exception as e:
+            try:
+                stdout_handle.close()
+                stderr_handle.close()
+            except Exception:
+                pass
             return (
                 html.Div(f'Failed to run Rscript: {str(e)}', style={'color': '#b02a37'}),
                 None,
@@ -674,17 +890,17 @@ def run_or_poll_dda_processing(
                 task_id
             )
 
-        for handle_name in ('stdout_handle', 'stderr_handle'):
-            handle = task.get(handle_name)
-            if handle and not handle.closed:
-                handle.close()
+        try:
+            task['stdout_handle'].close()
+            task['stderr_handle'].close()
+        except Exception:
+            pass
 
         output_path = task['output_path']
         PROCESS_TASKS.pop(task_id, None)
 
         if return_code != 0:
-            stderr_output = read_log_tail(task.get('stderr_path'))
-            err = stderr_output or 'Unknown R processing error.'
+            err = _read_file_tail(task.get('stderr_path')) or 'Unknown R processing error.'
             return (
                 html.Div(f'R processing failed: {err}', style={'color': '#b02a37'}),
                 None,
