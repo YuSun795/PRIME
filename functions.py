@@ -268,17 +268,34 @@ def checkbox_table(contents, filename, usecols=None):
 
 
 def build_gene_series(protein_series: pd.Series) -> pd.Series:
-    # Expected pattern example: sp|GENE_SYMBOL_xxx; fallback keeps first token.
-    protein_text = protein_series.astype(str)
-    pipe_split = protein_text.str.split("|", expand=True)
-    if pipe_split.shape[1] > 1:
-        gene_base = pipe_split[1]
-    else:
-        gene_base = pipe_split[0]
-    return gene_base.str.split("_").str[0]
+    """
+    Extract gene names from protein IDs.
+    For HUMAN proteins (e.g., 'sp|Q9Y6X3-2|SCC4_HUMAN'): Format is GENE_NAME-isoform (e.g., 'SCC4-2')
+    For others (e.g., 'sp|Q9Y6X3-2|...'): Use second pipe-separated component (e.g., 'Q9Y6X3-2')
+    """
+    def extract_gene(protein_str):
+        parts = str(protein_str).split('|')
+        if 'HUMAN' in protein_str:
+            # For HUMAN proteins: extract gene name from last component and isoform from second component
+            if len(parts) >= 3:
+                gene_name = parts[2].split('_')[0]  # 'SCC4_HUMAN' -> 'SCC4'
+                isoform = ''
+                if '-' in parts[1]:
+                    isoform = parts[1].split('-')[-1]    # 'Q9Y6X3-2' -> '2'
+                    return f'{gene_name}-{isoform}'
+                else:
+                    return gene_name
+            
+        else:
+            # For non-HUMAN: use second pipe-separated component directly
+            if len(parts) > 1:
+                return parts[1]
+        return str(protein_str)
+    
+    return protein_series.astype(str).apply(extract_gene)
 
 
-def format_dda_result(input_csv: str, output_csv: str, log_base: float = 10.0) -> None:
+def format_dda_result(input_csv: str, output_csv: str, annotation_csv: str = None, log_base: float = 2.0) -> None:
     data = pd.read_csv(input_csv)
 
     required_cols = {"Protein", "originalRUN", "LogIntensities"}
@@ -287,7 +304,23 @@ def format_dda_result(input_csv: str, output_csv: str, log_base: float = 10.0) -
         raise ValueError(f"Missing required columns: {', '.join(missing)}")
 
     data["Genes"] = build_gene_series(data["Protein"])
-    data["Runs"] = data["originalRUN"].astype(str).str.split("_").str[:3].str.join("_")
+    
+    # Map originalRUN to Run using annotation file if provided
+    if annotation_csv and os.path.exists(annotation_csv):
+        annotation = pd.read_csv(annotation_csv)
+        if 'File Name' in annotation.columns and 'Run' in annotation.columns:
+            run_mapping = dict(zip(annotation['File Name'].astype(str), annotation['Run'].astype(str)))
+            data["Runs"] = data["originalRUN"].astype(str).map(run_mapping)
+            # Fallback for unmapped values: use the original parsing logic
+            data["Runs"] = data["Runs"].fillna(
+                data["originalRUN"].astype(str).str.split("_").str[:3].str.join("_")
+            )
+        else:
+            # Fallback if annotation doesn't have expected columns
+            data["Runs"] = data["originalRUN"].astype(str).str.split("_").str[:3].str.join("_")
+    else:
+        # Fallback if no annotation file provided
+        data["Runs"] = data["originalRUN"].astype(str).str.split("_").str[:3].str.join("_")
 
     data = data[["Genes", "Runs", "LogIntensities"]]
     data["LogIntensities"] = pd.to_numeric(data["LogIntensities"], errors="coerce")

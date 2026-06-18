@@ -17,6 +17,7 @@ from dash import html, dcc, dash_table, callback, Output, Input, State
 from dash.exceptions import PreventUpdate
 import dash_bootstrap_components as dbc
 from dash_iconify import DashIconify
+from functions import format_dda_result
 
 
 dash.register_page(__name__, path='/dda')
@@ -76,6 +77,35 @@ def _decode_payload_to_file(contents, destination_path, chunk_chars=4 * 1024 * 1
             f.write(decoded)
 
 
+def _persist_uploaded_named_file(contents, filename, expected_filename, upload_prefix):
+    if contents is None:
+        return None, None, None
+
+    if not filename or str(filename).lower() != expected_filename:
+        return None, None, f'Please upload a file named {expected_filename}.'
+
+    estimated_size_bytes = _estimate_payload_size_bytes(contents)
+    if estimated_size_bytes > (MAX_UPLOAD_SIZE_MB * 1024 * 1024):
+        return None, None, f'Uploaded file is too large (> {MAX_UPLOAD_SIZE_MB} MB).'
+
+    upload_dir = tempfile.mkdtemp(prefix=upload_prefix)
+    upload_path = os.path.join(upload_dir, expected_filename)
+    try:
+        _decode_payload_to_file(contents, upload_path)
+    except (binascii.Error, ValueError):
+        shutil.rmtree(upload_dir, ignore_errors=True)
+        return None, None, f'Unable to decode uploaded file. Please re-export {expected_filename} and try again.'
+    except Exception:
+        shutil.rmtree(upload_dir, ignore_errors=True)
+        return None, None, f'Unexpected upload error while storing {expected_filename}.'
+
+    if _upload_size_too_large(upload_path):
+        shutil.rmtree(upload_dir, ignore_errors=True)
+        return None, None, f'Uploaded file is too large (> {MAX_UPLOAD_SIZE_MB} MB).'
+
+    return upload_path, upload_dir, None
+
+
 def _cleanup_standards_cache(upload_dir):
     if not upload_dir:
         return
@@ -88,6 +118,22 @@ def _cleanup_standards_cache(upload_dir):
 
     for key in keys_to_remove:
         STANDARDS_CACHE.pop(key, None)
+
+
+def _build_upload_preview_label(label, upload_path, filename):
+    if not upload_path:
+        return html.Div(f'No {label} uploaded yet.', style={'color': '#666'})
+
+    if not filename:
+        return html.Div(f'Please upload {label}.', style={'color': '#b02a37'})
+
+    if _upload_size_too_large(upload_path):
+        return html.Div(
+            f'Uploaded {label} is too large (> {MAX_UPLOAD_SIZE_MB} MB). Please reduce file size before processing.',
+            style={'color': '#b02a37'}
+        )
+
+    return html.Div(f'{label} uploaded successfully.', style={'color': '#198754'})
 
 
 def _read_unique_standards(upload_path, source_col):
@@ -281,6 +327,26 @@ layout = [
                         },
                         multiple=False
                     ),
+                    html.P('Required input: Annotation.csv', style={'fontWeight': '600', 'marginBottom': '8px', 'marginTop': '14px'}),
+                    dcc.Upload(
+                        id='upload-data-dda-annotation',
+                        children=html.Div([
+                            'Drag and Drop or ',
+                            html.A('Select Annotation.csv')
+                        ]),
+                        accept='.csv',
+                        style={
+                            'width': '100%',
+                            'height': '100%',
+                            'lineHeight': '60px',
+                            'borderWidth': '1px',
+                            'borderStyle': 'dashed',
+                            'borderRadius': '5px',
+                            'textAlign': 'center'
+                        },
+                        multiple=False
+                    ),
+                    html.Div(id='dda-annotation-upload-preview', style={'marginTop': '12px'}),
                     html.Div(id='dda-upload-preview', style={'marginTop': '12px'})
                 ])
             ]), width=12)
@@ -422,13 +488,29 @@ layout = [
                             )
                         ]
                     ),
+                    html.Div(
+                        id='dda-prime-download-container',
+                        style={'display': 'none', 'marginTop': '10px'},
+                        children=[
+                            dbc.Button(
+                                'PRIME format output',
+                                id='dda-prime-download-button',
+                                color='secondary'
+                            )
+                        ]
+                    ),
                     dcc.Store(id='dda-result-path'),
+                    dcc.Store(id='dda-prime-format-path'),
                     dcc.Store(id='dda-upload-path'),
                     dcc.Store(id='dda-upload-dir'),
                     dcc.Store(id='dda-upload-error'),
+                    dcc.Store(id='dda-annotation-path'),
+                    dcc.Store(id='dda-annotation-dir'),
+                    dcc.Store(id='dda-annotation-error'),
                     dcc.Store(id='dda-task-id'),
                     dcc.Interval(id='dda-progress-interval', interval=1000, n_intervals=0, disabled=True),
-                    dcc.Download(id='dda-download-result')
+                    dcc.Download(id='dda-download-result'),
+                    dcc.Download(id='dda-download-prime-format')
                 ])
             ]), width=12)
         ], className='g-3 mb-4')
@@ -448,33 +530,22 @@ def persist_uploaded_msstats(contents, filename, previous_upload_dir):
     if previous_upload_dir:
         shutil.rmtree(previous_upload_dir, ignore_errors=True)
         _cleanup_standards_cache(previous_upload_dir)
+    return _persist_uploaded_named_file(contents, filename, 'msstats.csv', 'dda_upload_')
 
-    if contents is None:
-        return None, None, None
 
-    if not filename or str(filename).lower() != 'msstats.csv':
-        return None, None, 'Please upload a file named msstats.csv.'
+@callback(
+    Output('dda-annotation-path', 'data'),
+    Output('dda-annotation-dir', 'data'),
+    Output('dda-annotation-error', 'data'),
+    Input('upload-data-dda-annotation', 'contents'),
+    State('upload-data-dda-annotation', 'filename'),
+    State('dda-annotation-dir', 'data')
+)
+def persist_uploaded_annotation(contents, filename, previous_upload_dir):
+    if previous_upload_dir:
+        shutil.rmtree(previous_upload_dir, ignore_errors=True)
 
-    estimated_size_bytes = _estimate_payload_size_bytes(contents)
-    if estimated_size_bytes > (MAX_UPLOAD_SIZE_MB * 1024 * 1024):
-        return None, None, f'Uploaded file is too large (> {MAX_UPLOAD_SIZE_MB} MB).'
-
-    upload_dir = tempfile.mkdtemp(prefix='dda_upload_')
-    upload_path = os.path.join(upload_dir, 'msstats.csv')
-    try:
-        _decode_payload_to_file(contents, upload_path)
-    except (binascii.Error, ValueError):
-        shutil.rmtree(upload_dir, ignore_errors=True)
-        return None, None, 'Unable to decode uploaded file. Please re-export msstats.csv and try again.'
-    except Exception:
-        shutil.rmtree(upload_dir, ignore_errors=True)
-        return None, None, 'Unexpected upload error while storing msstats.csv.'
-
-    if _upload_size_too_large(upload_path):
-        shutil.rmtree(upload_dir, ignore_errors=True)
-        return None, None, f'Uploaded file is too large (> {MAX_UPLOAD_SIZE_MB} MB).'
-
-    return upload_path, upload_dir, None
+    return _persist_uploaded_named_file(contents, filename, 'annotation.csv', 'dda_annotation_')
 
 
 @callback(
@@ -519,6 +590,31 @@ def preview_msstats_upload(upload_path, filename, upload_error):
             style_header={'fontWeight': 'bold', 'backgroundColor': '#f8f9fa'}
         )
     ])
+
+
+@callback(
+    Output('dda-annotation-upload-preview', 'children'),
+    Input('dda-annotation-path', 'data'),
+    State('upload-data-dda-annotation', 'filename'),
+    State('dda-annotation-error', 'data')
+)
+def preview_annotation_upload(upload_path, filename, upload_error):
+    if upload_error:
+        return html.Div(upload_error, style={'color': '#b02a37'})
+
+    if upload_path is None:
+        return html.Div('No file uploaded yet.', style={'color': '#666'})
+
+    if not filename or str(filename).lower() != 'annotation.csv':
+        return html.Div('Please upload a file named Annotation.csv.', style={'color': '#b02a37'})
+
+    try:
+        if os.path.getsize(upload_path) <= 0:
+            return html.Div('Uploaded Annotation.csv is empty.', style={'color': '#b02a37'})
+    except Exception as e:
+        return html.Div(f'Error reading uploaded CSV: {str(e)}', style={'color': '#b02a37'})
+
+    return html.Div('Annotation.csv uploaded successfully.', style={'color': '#198754', 'fontWeight': '600'})
 
 
 @callback(
@@ -602,6 +698,35 @@ def toggle_top_n_container(feature_selection):
 
 
 @callback(
+    Output('dda-prime-format-path', 'data'),
+    Input('dda-result-path', 'data'),
+    State('dda-annotation-path', 'data'),
+)
+def build_prime_formatted_output(result_path, annotation_path):
+    if not result_path or not os.path.exists(result_path):
+        return None
+
+    formatted_path = os.path.join(os.path.dirname(result_path), 'PRIME_format_output.csv')
+    try:
+        format_dda_result(result_path, formatted_path, annotation_csv=annotation_path)
+    except Exception as e:
+        print(f'Error formatting DDA result for PRIME download: {e}', flush=True)
+        return None
+
+    return formatted_path
+
+
+@callback(
+    Output('dda-prime-download-container', 'style'),
+    Input('dda-prime-format-path', 'data')
+)
+def toggle_prime_download_container(formatted_path):
+    if not formatted_path:
+        return {'display': 'none', 'marginTop': '10px'}
+    return {'display': 'block', 'marginTop': '10px'}
+
+
+@callback(
     Output('dda-process-message', 'children'),
     Output('dda-result-path', 'data'),
     Output('dda-download-container', 'style'),
@@ -618,6 +743,8 @@ def toggle_top_n_container(feature_selection):
     Input('dda-progress-interval', 'n_intervals'),
     State('dda-upload-path', 'data'),
     State('upload-data-dda-placeholder', 'filename'),
+    State('dda-annotation-path', 'data'),
+    State('upload-data-dda-annotation', 'filename'),
     State('dda-log-transformation', 'value'),
     State('dda-normalization-method', 'value'),
     State('dda-standards-type', 'value'),
@@ -634,6 +761,8 @@ def run_or_poll_dda_processing(
     n_intervals,
     upload_path,
     filename,
+    annotation_path,
+    annotation_filename,
     log_transformation,
     normalization_method,
     standards_type,
@@ -695,6 +824,22 @@ def run_or_poll_dda_processing(
                 None
             )
 
+        if annotation_path is None or not annotation_filename or str(annotation_filename).lower() != 'annotation.csv':
+            return (
+                html.Div('Please upload a file named Annotation.csv.', style={'color': '#b02a37'}),
+                None,
+                hidden_download,
+                hidden_progress,
+                0,
+                '0%',
+                'info',
+                True,
+                True,
+                True,
+                0,
+                None
+            )
+
         if _upload_size_too_large(upload_path):
             return (
                 html.Div(f'Input file exceeds {MAX_UPLOAD_SIZE_MB} MB limit. Please process a smaller dataset.', style={'color': '#b02a37'}),
@@ -729,8 +874,10 @@ def run_or_poll_dda_processing(
 
         temp_dir = tempfile.mkdtemp(prefix='dda_process_')
         input_path = os.path.join(temp_dir, 'msstats.csv')
+        annotation_input_path = os.path.join(temp_dir, 'Annotation.csv')
         try:
             shutil.copy2(upload_path, input_path)
+            shutil.copy2(annotation_path, annotation_input_path)
         except Exception as e:
             return (
                 html.Div(f'Unable to prepare input file: {str(e)}', style={'color': '#b02a37'}),
@@ -960,3 +1107,15 @@ def download_dda_result(n_clicks, result_path):
     if not n_clicks or not result_path or not os.path.exists(result_path):
         raise PreventUpdate
     return dcc.send_file(result_path)
+
+
+@callback(
+    Output('dda-download-prime-format', 'data'),
+    Input('dda-prime-download-button', 'n_clicks'),
+    State('dda-prime-format-path', 'data'),
+    prevent_initial_call=True
+)
+def download_prime_format_result(n_clicks, formatted_path):
+    if not n_clicks or not formatted_path or not os.path.exists(formatted_path):
+        raise PreventUpdate
+    return dcc.send_file(formatted_path)
